@@ -233,15 +233,10 @@ static int menu(const char *title, const char *const *items, int n) {
     int s = 0;
     while (pmMainLoop()) {
         consoleClear();
-        iprintf("\n\x1b[36m  K R I T A   D S\x1b[39m");
-        iprintf("\n\x1b[33m  / %s\x1b[39m", title);
-        iprintf("\n  --------------------------------\n");
-        for (int i = 0; i < n; i++) {
-            if (i == s) iprintf("\x1b[33m  >  %-27s\x1b[39m\n\n", items[i]);
-            else        iprintf("     %-27s\n\n", items[i]);
-        }
-        iprintf("\n\x1b[36m  A\x1b[39m  Select       \x1b[36mB\x1b[39m  Back\n");
-        iprintf("\n  DIGITAL ART STUDIO  /  NDS");
+        iprintf("\n\x1b[33m  %s\n\x1b[33m ------------------------------\n\x1b[39m\n", title);
+        for (int i = 0; i < n; i++) iprintf("  %c %s\n\n", i == s ? '>' : ' ', items[i]);
+        iprintf("\n  A: ok   B: back\n");
+        iprintf("\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
         int k = 0;
         while (!k && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); k = keysDown(); }
         if (k & KEY_UP) s = (s + n - 1) % n;
@@ -302,26 +297,47 @@ static void blank(void) {
     memset(visible, 1, NL);
 }
 
+// 24x24 tool icons, one bit per pixel.
+// From Krita's icon set (CC BY-SA 4.0); the highlighter one is our own.
+static const u32 icons[NB][24] = {
+    {0x000000,0x000000,0x000000,0x000000,0x000000,0x007E00,0x00FF00,0x01FF80,0x03FFC0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x03FFC0,0x01FF80,0x00FF00,0x007E00,0x000000,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x000000,0x3030F8,0x3871F8,0x1871F8,0x1879F8,0x1879F8,0x1CFBF8,0x0CDBF8,0x0CDBF8,0x0FDFF8,0x079EF8,0x079EF8,0x078EF8,0x078EF8,0x030CF8,0x000000,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x7E0000,0x7F0000,0x7F8000,0x7F8000,0x7FC000,0x3FC000,0x3FC000,0x1F0000,0x0E7000,0x06F000,0x01E000,0x018F80,0x00BFC0,0x003FE0,0x003FE0,0x003FE0,0x003FE0,0x003FF0,0x003FF0,0x001FF8,0x000FFC,0x0001F8,0x000000},
+    {0x000000,0x000000,0x000000,0x002000,0x007000,0x00F800,0x01F800,0x03FC00,0x07FE00,0x0FFF00,0x1FFF00,0x3FFF80,0x1FFFC0,0x07FFA0,0x03FF60,0x01FEF0,0x00FDF0,0x003BF0,0x0017F8,0x000FF8,0x000000,0x1FFFF8,0x1FFFF8,0x000000},
+    {0x000000,0x000000,0x000000,0x006000,0x00F000,0x01F800,0x03FC00,0x07FE00,0x0FFF00,0x1FFF80,0x1FFF80,0x0FFF00,0x07FE70,0x03FCF8,0x01F9FC,0x00F3F8,0x0067F0,0x000FE0,0x000FC0,0x0FFF80,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x0001C0,0x07B1C0,0x0FF1C0,0x0FC300,0x0FC300,0x0FC030,0x078030,0x003180,0x0033C0,0x0183C0,0x03C180,0x03C000,0x018000,0x000700,0x000700,0x000700,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000080,0x0001C0,0x000380,0x000780,0x000FC0,0x001CE0,0x003870,0x007038,0x00E01C,0x01C00E,0x03FFFE,0x07FFFC,0x0FFFF8,0x00FFF0,0x107FE0,0x303FC0,0x381F80,0x380F00,0x380600,0x100000,0x000000,0x000000},
+    {0x000000,0x020000,0x060000,0x0F0800,0x1F9C00,0x3FFC00,0x7FFE00,0x3FFC00,0x1FF800,0x0FF800,0x07FC00,0x0FCE00,0x1FE700,0x1F7380,0x0E39C0,0x041CE0,0x000FF0,0x0007F8,0x0003FC,0x0001FC,0x0000FC,0x00007C,0x00000C,0x000000},
+    {0x000000,0x000300,0x200780,0x600780,0x6000C0,0x6000E0,0x6001F0,0x6003F0,0x2007F8,0x201FCC,0x303F8E,0x11FE0E,0x18FC0C,0x187000,0x0C7000,0x062000,0x030000,0x038000,0x00C000,0x007000,0x001F80,0x0003FC,0x000000,0x000000}
+};
+#define ICON_TILE 512
+static void loadIcons(void) {   // turns the masks into console tiles
+    for (int n = 0; n < NB; n++)
+        for (int t = 0; t < 9; t++) for (int y = 0; y < 8; y++) {
+            u32 bits = icons[n][t / 3 * 8 + y] >> (t % 3 * 8);
+            u16 *g = con->fontBgGfx + (ICON_TILE + n * 9 + t) * 16 + y * 2;
+            for (int h = 0; h < 2; h++) {
+                u16 v = 0;
+                for (int x = 0; x < 4; x++) if (bits & (1 << (h * 4 + x))) v |= 15 << (x * 4);
+                g[h] = v;
+            }
+        }
+}
+static void drawIcons(int row) {   // selected tool in orange
+    for (int n = 0; n < NB; n++)
+        for (int t = 0; t < 9; t++)
+            con->fontBgMap[(row + t / 3) * 32 + 2 + n * 3 + t % 3] =
+                (ICON_TILE + n * 9 + t) | ((n == brush ? 3 : 15) << 12);
+}
+
 static void hud(void) {
     consoleClear();
-    iprintf("\n\x1b[36m  K R I T A   D S   /   STUDIO\x1b[39m");
-    iprintf("\n\x1b[33m  --------------------------------\x1b[39m");
-    iprintf("\n  TOOL     \x1b[33m%-12s\x1b[39m  SIZE  %2d", brushes[brush], size);
-    iprintf("\n  COLOR    \x1b[33m%-12s\x1b[39m  FLOW  %3d%%",
-            picked ? "Custom" : colorNames[color], opacity * 100 / 16);
-    iprintf("\n  LAYER    \x1b[36m%d / %d\x1b[39m  %s",
-            cur + 1, NL, visible[cur] ? "VISIBLE" : "HIDDEN");
-    iprintf("\n  CANVAS   %d x %d      ZOOM %s", cw, ch, zoomName());
-    iprintf("\n\x1b[33m  --------------------------------\x1b[39m");
-    iprintf("\n  L/R  Tool       A/B  Brush size");
-    iprintf("\n  LEFT Undo       RIGHT Redo");
-    iprintf("\n  UP/DOWN Zoom    X    Layer");
-    iprintf("\n  Y    Color wheel");
-    iprintf("\n\x1b[36m  SELECT + DIRECTIONS  Move canvas\x1b[39m");
-    iprintf("\n  SELECT + X  Toggle layer");
-    iprintf("\n  SELECT + Y  Clear layer");
-    iprintf("\n  SELECT + A/B  Opacity");
-    iprintf("\n\x1b[33m  START Save & exit   SELECT+START Export\x1b[39m");
+    iprintf("\n\x1b[33m  KRITA DS v1.2\n ------------------------------\n\x1b[39m");
+    iprintf("\n\n\n\n  Tool:  %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
+    iprintf("  Layer: %d/%d %s\n  Zoom:  %s\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoomName());
+    iprintf("  L/R tool     A/B size\n  Left undo    Right redo\n  Up/Down zoom X layer\n  Y colors     START save\n");
+    iprintf("\n SELECT +\n  pad move     X show/hide\n  Y clear      START export\n  A/B opacity");
+    drawIcons(3);
 }
 
 // 256-color wheel (RGB 3-3-2), computed on the fly
@@ -563,6 +579,7 @@ int main(void) {
     vramSetBankD(VRAM_D_MAIN_BG_0x06040000);
     lcdMainOnBottom();
     con = consoleDemoInit();
+    loadIcons();
     // theme: cream paper, graphite text, chalk orange titles
     BG_PALETTE_SUB[0] = RGB15(30,29,26);
     BG_PALETTE_SUB[255] = RGB15(6,6,8);
@@ -579,14 +596,10 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[36m  K R I T A   D S\x1b[39m");
-        iprintf("\n\x1b[33m  DIGITAL ART STUDIO  /  v2.0\x1b[39m");
-        iprintf("\n  --------------------------------");
-        iprintf("\n\n  A   New canvas");
-        iprintf("\n  X   Open / manage files");
-        iprintf("\n  SELECT   Studio options");
-        iprintf("\n\n\x1b[33m  DRAW  /  EXPLORE  /  CREATE\x1b[39m");
-        iprintf("\n\n  Unofficial homebrew project");
+        iprintf("\n\x1b[33m  KRITA DS v1.2\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
+        iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
+        iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
+        iprintf("\n Icons: Krita, CC BY-SA 4.0\n");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
             swiWaitForVBlank();
