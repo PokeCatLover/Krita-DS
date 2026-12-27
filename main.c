@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "kritads.h"
 
 #define W 256
 #define H 192
@@ -11,8 +12,8 @@
 #define NL 3
 #define WHITE (RGB15(31,31,31) | BIT(15))
 
-enum { PEN, PENCIL, CRAYON, MARKER, ERASER, NB };
-static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser"};
+enum { PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, BUCKET, PICKER, NB };
+static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser", "Airbrush", "Bucket", "Eyedropper"};
 static const char *colorNames[] = {"Black", "Red", "Blue", "Green", "Yellow", "Pink", "Orange", "Purple"};
 static const u16 colors[] = {
     RGB15(0,0,0), RGB15(28,3,3), RGB15(3,8,28), RGB15(3,22,6),
@@ -22,6 +23,9 @@ static const u16 colors[] = {
 static u16 layer[NL][N], backup[N];   // 0 = transparent
 static u8 mask[N], visible[NL];
 static u16 *vram;
+static u16 ink = 0;           // current color
+static bool picked;
+static int stack[N];
 static int bg, brush, color, size = 2, cur, undoLayer, zoom = 1, ox, oy, step = 16;
 static bool sdOk;
 
@@ -52,6 +56,60 @@ static int paper(int x, int y) {
     return n >> 28;
 }
 
+static void spray(int cx, int cy) {
+    int r = size * 4;
+    for (int n = 0; n < size * 4; n++) {
+        int x = rand() % (2 * r + 1) - r, y = rand() % (2 * r + 1) - r;
+        int px = cx + x, py = cy + y;
+        if (x * x + y * y > r * r || px < 0 || px >= W || py < 0 || py >= H) continue;
+        int i = py * W + px;
+        layer[cur][i] = mix(seen(i, cur), ink, 10) | BIT(15);
+        refresh(i);
+    }
+}
+
+static void push(int i, u16 target, int *top) {
+    if (!mask[i] && seen(i, cur) == target) { mask[i] = 1; stack[(*top)++] = i; }
+}
+static void bucket(int x, int y) {
+    int top = 0;
+    u16 target = seen(y * W + x, cur);
+    memset(mask, 0, sizeof(mask));
+    push(y * W + x, target, &top);
+    while (top) {
+        int i = stack[--top];
+        layer[cur][i] = ink | BIT(15);
+        refresh(i);
+        if (i % W > 0) push(i - 1, target, &top);
+        if (i % W < W - 1) push(i + 1, target, &top);
+        if (i >= W) push(i - W, target, &top);
+        if (i < N - W) push(i + W, target, &top);
+    }
+}
+
+// saves what is on screen as a 24-bit BMP
+static bool exportBMP(int slot) {
+    char path[32];
+    sprintf(path, "/kritads%d.bmp", slot + 1);
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    u8 h[54] = {'B', 'M'}, row[W * 3];
+    u32 bytes = 54 + N * 3;
+    memcpy(h + 2, &bytes, 4);
+    h[10] = 54; h[14] = 40; h[19] = 1; h[22] = H; h[26] = 1; h[28] = 24;
+    bool ok = fwrite(h, 1, 54, f) == 54;
+    for (int y = H - 1; y >= 0 && ok; y--) {
+        for (int x = 0; x < W; x++) {
+            u16 c = seen(y * W + x, NL - 1);
+            row[x * 3] = ((c >> 10) & 31) * 255 / 31;
+            row[x * 3 + 1] = ((c >> 5) & 31) * 255 / 31;
+            row[x * 3 + 2] = (c & 31) * 255 / 31;
+        }
+        ok = fwrite(row, 1, sizeof(row), f) == sizeof(row);
+    }
+    return fclose(f) == 0 && ok;
+}
+
 static void stamp(int cx, int cy) {
     int rx = size, ry = size;
     if (brush == PENCIL) rx = ry = size / 2;
@@ -63,7 +121,7 @@ static void stamp(int cx, int cy) {
         if (px < 0 || px >= W || py < 0 || py >= H) continue;
         if (brush != MARKER && x * x + y * y > rx * rx + rx) continue;
         int i = py * W + px;
-        u16 *p = &layer[cur][i], c = colors[color];
+        u16 *p = &layer[cur][i], c = ink;
         if (brush == PEN) *p = c | BIT(15);
         else if (brush == PENCIL) { if (rand() % 3 == 0) *p = mix(seen(i, cur), c, 9) | BIT(15); }
         else if (brush == CRAYON) { if (paper(px, py) > 5) *p = mix(seen(i, cur), c, 13) | BIT(15); }
@@ -148,11 +206,11 @@ static void blank(void) {
 
 static void hud(void) {
     consoleClear();
-    iprintf("\n  KRITA DS\n\n  Brush: %s\n  Color: %s\n  Size:  %d\n", brushes[brush], colorNames[color], size);
+    iprintf("\n  KRITA DS v0.3.20\n\n  Brush: %s\n  Color: %s\n  Size:  %d\n", brushes[brush], picked ? "Picked" : colorNames[color], size);
     iprintf("  Layer: %d/%d %s\n  Zoom:  %dx\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoom);
     iprintf("  Left/Right  brush\n  Up/Down     size\n  A  color    B  undo\n");
     iprintf("  X  layer    Y  show/hide\n  L  zoom     R+pad  move\n");
-    iprintf("  SELECT      clear layer\n  START       save and exit\n");
+    iprintf("  SELECT      clear layer\n  R+SELECT    export image\n  START       save and exit\n");
 }
 
 static void editor(int slot) {
@@ -185,7 +243,7 @@ static void editor(int slot) {
             if (k & KEY_DOWN && size > 1) size--;
         }
         if (k & KEY_L) zoom = zoom == 4 ? 1 : zoom * 2;
-        if (k & KEY_A) color = (color + 1) % 8;
+        if (k & KEY_A) { color = (color + 1) % 8; ink = colors[color]; picked = false; }
         if (k & KEY_X) cur = (cur + 1) % NL;
         if (k & KEY_Y) { visible[cur] = !visible[cur]; refreshAll(); }
         if (k & KEY_B) {
@@ -196,7 +254,9 @@ static void editor(int slot) {
             }
             refreshAll();
         }
-        if (k & KEY_SELECT) {
+        if ((k & KEY_SELECT) && (held & KEY_R)) {
+            message(sdOk && exportBMP(slot) ? "Image exported!" : "Export failed");
+        } else if (k & KEY_SELECT) {
             undoLayer = cur;
             memcpy(backup, layer[cur], sizeof(backup));
             memset(layer[cur], 0, sizeof(backup));
@@ -208,14 +268,24 @@ static void editor(int slot) {
             touchPosition p;
             touchRead(&p);
             int x = ox + p.px / zoom, y = oy + p.py / zoom;
-            if (!drawing) {
-                undoLayer = cur;
-                memcpy(backup, layer[cur], sizeof(backup));
-                memset(mask, 0, sizeof(mask));
-                stamp(x, y);
+            bool inside = x >= 0 && x < W && y >= 0 && y < H;
+            if (brush == PICKER) {
+                if (inside) { ink = seen(y * W + x, NL - 1) & 0x7FFF; picked = true; }
+                if (!drawing) hud();
                 drawing = true;
-            } else stroke(ax, ay, x, y);
-            ax = x; ay = y;
+            } else {
+                if (!drawing) {
+                    undoLayer = cur;
+                    memcpy(backup, layer[cur], sizeof(backup));
+                    memset(mask, 0, sizeof(mask));
+                    if (brush == BUCKET) { if (inside) bucket(x, y); }
+                    else if (brush == SPRAY) spray(x, y);
+                    else stamp(x, y);
+                    drawing = true;
+                } else if (brush == SPRAY) spray(x, y);
+                else if (brush != BUCKET) stroke(ax, ay, x, y);
+                ax = x; ay = y;
+            }
         } else drawing = false;
     }
 }
@@ -229,37 +299,61 @@ int main(void) {
     vram = bgGetGfxPtr(bg);
     sdOk = fatInitDefault();
 
-    const char *main_[] = {"Create file", "Open file", "Delete file", "Options"};
+    const u16 *image = (const u16 *)kritadsBitmap;
     while (pmMainLoop()) {
-        blank(); refreshAll();
+        blank();
         zoom = 1; ox = oy = 0; view();
-        int m = menu("KRITA DS", main_, 4);
+        for (int i = 0; i < N; i++) vram[i] = image[i] | BIT(15);
+        consoleClear();
+        iprintf("\n  KRITA DS v0.3.20\n\n  Touch an icon below\n\n");
+        iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
+        iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
+        int m = -1;
+        while (m < 0 && pmMainLoop()) {
+            swiWaitForVBlank();
+            scanKeys();
+            int k = keysDown();
+            if (k & KEY_A) m = 0;
+            if (k & KEY_X) m = 1;
+            if (k & KEY_SELECT) m = 3;
+            if (k & KEY_TOUCH) {
+                touchPosition p;
+                touchRead(&p);
+                if (p.py >= 100) {   // the two icons
+                    if (p.px < 100) m = 0;
+                    else if (p.px >= 140) m = 1;
+                }
+            }
+        }
         if (m == 3) {
             const char *o[] = {"Move step: 8", "Move step: 16", "Move step: 32"};
             int s = menu("OPTIONS", o, 3);
             if (s >= 0) step = 8 << s;
             continue;
         }
-        if (m < 0) continue;
         if (!sdOk) {
             message("No SD card: cannot save");
             if (m == 0) editor(0);
             continue;
         }
-        int slot = pickSlot(main_[m]);
+        int slot = pickSlot(m == 0 ? "NEW FILE" : "VIEW FILES");
         if (slot < 0) continue;
         char path[32];
         bool used = exists(slot, path);
         const char *yn[] = {"No", "Yes"};
         if (m == 0) {
             if (used && menu("Overwrite this file?", yn, 2) != 1) continue;
+            refreshAll();
             editor(slot);
-        } else if (!used) {
-            message("This file is empty");
-        } else if (m == 1) {
+            continue;
+        }
+        if (!used) { message("This file is empty"); continue; }
+        const char *act[] = {"Open", "Delete"};
+        int op = menu("FILE", act, 2);
+        if (op == 0) {
             if (fileIO(slot, false)) editor(slot);
             else message("Could not open");
-        } else if (menu("Delete this file?", yn, 2) == 1) {
+        } else if (op == 1 && menu("Delete this file?", yn, 2) == 1) {
             message(remove(path) == 0 ? "File deleted" : "Could not delete");
         }
     }
