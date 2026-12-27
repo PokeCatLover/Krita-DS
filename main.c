@@ -295,7 +295,7 @@ static void blank(void) {
 
 static void hud(void) {
     consoleClear();
-    iprintf("\n\x1b[33m  KRITA DS v1.0\n\x1b[33m ------------------------------\n\x1b[39m  Brush: %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
+    iprintf("\n\x1b[33m  KRITA DS v1.0.1\n\x1b[33m ------------------------------\n\x1b[39m  Brush: %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
     iprintf("  Layer: %d/%d %s\n  Zoom:  %s\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoomName());
     iprintf("  L/R     brush\n  A/B     size +/-\n  Left    undo\n  Right   redo\n");
     iprintf("  Up/Down zoom\n  X       layer\n  Y       color wheel\n  START   save and exit\n");
@@ -322,6 +322,21 @@ static u16 wheelAt(int x, int y) {
     for (int i = 0; i < 3; i++) c[i] = 31 - (31 - c[i]) * d / 92;
     return rgb332(c[0], c[1], c[2]) | BIT(15);
 }
+// wheel pixel, or the background around it
+static void wheelPixel(int x, int y) {
+    u16 c = wheelAt(x, y);
+    vram[y * W + x] = c ? c : (RGB15(24,24,24) | BIT(15));
+}
+// black and white ring around (cx,cy); erase restores the wheel
+static void cursor(int cx, int cy, bool erase) {
+    for (int y = -7; y <= 7; y++) for (int x = -7; x <= 7; x++) {
+        int d = x * x + y * y, px = cx + x, py = cy + y;
+        if (d < 16 || d > 49 || px < 0 || px >= SW || py < 0 || py >= SH) continue;
+        if (erase) wheelPixel(px, py);
+        else vram[py * W + px] = (d < 30 ? RGB15(31,31,31) : RGB15(0,0,0)) | BIT(15);
+    }
+}
+
 static void wheel(void) {
     int z = zoom, x0 = ox, y0 = oy;
     zoom = 256; ox = oy = 0; view();
@@ -330,16 +345,27 @@ static void wheel(void) {
         vram[y * W + x] = c ? c : (RGB15(24,24,24) | BIT(15));
     }
     consoleClear();
-    iprintf("\n\x1b[33m  COLOR WHEEL\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch a color\n  B: back\n");
+    iprintf("\n\x1b[33m  COLOR WHEEL\n\x1b[33m ------------------------------\n\x1b[39m\n  Drag to aim, lift to pick\n  B: back\n");
+    int frames = 0, mx = -1, my = -1;
+    u16 chosen = 0;
     while (pmMainLoop()) {
         swiWaitForVBlank();
         scanKeys();
         if (keysDown() & KEY_B) break;
-        if (keysDown() & KEY_TOUCH) {
+        if (keysHeld() & KEY_TOUCH) {
+            if (++frames < 2) continue;   // the first reading can be wrong
             touchPosition p;
             touchRead(&p);
             u16 c = wheelAt(p.px, p.py);
-            if (c) { ink = c & 0x7FFF; picked = true; break; }
+            if (!c || (p.px == mx && p.py == my)) continue;
+            if (mx >= 0) cursor(mx, my, true);
+            mx = p.px; my = p.py; chosen = c;
+            cursor(mx, my, false);
+            for (int y = 0; y < 24; y++) for (int x = 232; x < SW; x++)
+                vram[y * W + x] = chosen;   // preview
+        } else {
+            if (chosen) { ink = chosen & 0x7FFF; picked = true; break; }
+            frames = 0;
         }
     }
     while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
@@ -526,7 +552,7 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.0\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
+        iprintf("\n\x1b[33m  KRITA DS v1.0.1\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
         iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
         iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
         int m = -1;
