@@ -31,6 +31,16 @@ static void setSize(int id) {
     ch = 96 << id;
 }
 static u16 *vram;
+// song.mp3 converted by the build: 8-bit mono, 11025 Hz
+extern const u8 song_bin[], song_bin_end[];
+static int songId = -1;
+static void toggleSong(void) {
+    if (songId >= 0) { soundKill(songId); songId = -1; return; }
+    u32 len = (song_bin_end - song_bin) & ~3;
+    DC_FlushRange(song_bin, len);
+    songId = soundPlaySample(song_bin, SoundFormat_8Bit, len, 11025, 80, 64, true, 0);
+}
+static bool swapped;   // true: icons on the touch screen
 static PrintConsole *con;   // its font is used by the text tool
 static u16 ink = 0;           // current color
 static bool picked;
@@ -342,7 +352,7 @@ static void at(int col, int row) { iprintf("\x1b[%d;%dH", row, col); }
 
 static void hud(void) {
     consoleClear();
-    at(2, 1); iprintf("\x1b[33mKRITA DS v1.3");
+    at(2, 1); iprintf("\x1b[33mKRITA DS v1.5");
     at(1, 2); iprintf("------------------------------\x1b[39m");
     if (keysHeld() & KEY_SELECT) {   // help only while SELECT is held
         at(2, 4);  iprintf("L/R        tool");
@@ -366,7 +376,7 @@ static void hud(void) {
     at(5, 22); iprintf("<");
     at(15, 22); iprintf(">");
     at(23, 22); iprintf("START");
-    at(10, 23); iprintf("SELECT: help");
+    at(3, 23); iprintf(swapped ? "SELECT: back to drawing" : "SELECT: swap  hold: help");
 
     for (int n = 0; n < NB; n++) drawIcon(n, 2 + n * 3, 3, n == brush);
     BG_PALETTE_SUB[14 * 16 + 14] = ink;
@@ -417,6 +427,7 @@ static void cursor(int cx, int cy, bool erase) {
 }
 
 static void wheel(void) {
+    lcdMainOnBottom();
     int z = zoom, x0 = ox, y0 = oy;
     zoom = 256; ox = oy = 0; view();
     for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) {
@@ -450,6 +461,7 @@ static void wheel(void) {
     while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
     zoom = z; ox = x0; oy = y0; view();
     refreshAll();
+    if (swapped) lcdMainOnTop();
 }
 
 // is pixel (x,y) of character c set in the console font?
@@ -520,10 +532,31 @@ static void drawText(const char *text, int x0, int y0) {
         }
 }
 
+// tap on the icon screen (positions match hud)
+static void tapIcons(int x, int y, int slot) {
+    if (y >= 24 && y < 48 && x >= 16 && x < 16 + NB * 24) brush = (x - 16) / 24;
+    else if (y >= 72 && y < 96) {
+        if (x >= 16 && x < 64) wheel();
+        else if (x >= 72 && x < 96 && size < 32) size++;            // icon: more
+        else if (x >= 96 && x < 128 && size > 1) size--;            // number: less
+        else if (x >= 152 && x < 176 && opacity < 16) opacity++;
+        else if (x >= 176 && x < 224 && opacity > 1) opacity--;
+    } else if (y >= 104 && y < 136 && x >= 16 && x < 16 + NL * 48) {
+        int l = (x - 16) / 48;
+        if (l == cur) { visible[l] = !visible[l]; refreshAll(); }   // tap again: show/hide
+        cur = l;
+    } else if (y >= 152) {
+        if (x < 80) undo();
+        else if (x < 160) redo();
+        else message(sdOk && fileIO(slot, true) ? "Saved!" : "Could not save");
+    }
+}
+
 static void editor(int slot) {
     int ax = 0, ay = 0;
     bool drawing = false;
-    int ticks = 0;
+    int ticks = 0, selTime = 0, tapTime = 0;
+    bool selUsed = false;
     keysSetRepeat(20, 4);
     int lx = cw / 2, ly = ch / 2;   // last touched point
     cur = ox = oy = 0;
@@ -536,6 +569,13 @@ static void editor(int slot) {
         int k = keysDown(), held = keysHeld();
         int again = keysDownRepeat() & (KEY_A | KEY_B);
         bool sel = held & KEY_SELECT;
+        // a quick SELECT on its own swaps the screens
+        if (k & KEY_SELECT) { selTime = 0; selUsed = false; }
+        if (sel) { selTime++; if (held & ~(KEY_SELECT | KEY_TOUCH)) selUsed = true; }
+        if ((keysUp() & KEY_SELECT) && !selUsed && selTime < 20) {
+            swapped = !swapped;
+            if (swapped) lcdMainOnTop(); else lcdMainOnBottom();
+        }
         if ((k & KEY_START) && sel) {
             message(sdOk && exportBMP(slot) ? "Image exported!" : "Export failed");
         } else if (k & KEY_START) {
@@ -579,7 +619,17 @@ static void editor(int slot) {
         }
         if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN | KEY_SELECT))) { view(); hud(); }
 
-        if ((held & KEY_TOUCH) && visible[cur]) {
+        if (swapped) {
+            drawing = false;
+            if (keysHeld() & KEY_TOUCH) {
+                if (++tapTime == 2) {   // second frame: reliable position
+                    touchPosition p;
+                    touchRead(&p);
+                    tapIcons(p.px, p.py, slot);
+                    view(); hud();
+                }
+            } else tapTime = 0;
+        } else if ((held & KEY_TOUCH) && visible[cur]) {
             touchPosition p;
             touchRead(&p);
             int x = ox + p.px * zoom / 256, y = oy + p.py * zoom / 256;
@@ -629,15 +679,17 @@ int main(void) {
     vram = bgGetGfxPtr(bg);
     BG_PALETTE[0] = RGB15(22,20,17);   // border color
     sdOk = fatInitDefault();
+    soundEnable();
 
     const u16 *image = (const u16 *)kritadsBitmap;
     while (pmMainLoop()) {
+        swapped = false; lcdMainOnBottom();
         blank();
         zoom = 256; ox = oy = 0; view();
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.3\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
+        iprintf("\n\x1b[33m  KRITA DS v1.5\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
         iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
         iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
         iprintf("\n Icons from Krita\n");
@@ -659,9 +711,11 @@ int main(void) {
             }
         }
         if (m == 3) {
-            const char *o[] = {"Move step: 8", "Move step: 16", "Move step: 32"};
-            int s = menu("OPTIONS", o, 3);
-            if (s >= 0) step = 8 << s;
+            const char *o[] = {"Move step: 8", "Move step: 16", "Move step: 32",
+                               songId < 0 ? "Song: off" : "Song: on"};
+            int c = menu("OPTIONS", o, 4);
+            if (c == 3) toggleSong();
+            else if (c >= 0) step = 8 << c;
             continue;
         }
         if (!sdOk) {
