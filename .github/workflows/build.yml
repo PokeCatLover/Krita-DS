@@ -15,6 +15,7 @@ jobs:
           rm -f desenho/source/*
           cp main.c desenho/source/
           sed -i "s/-lnds9/-lfat -lnds9/" desenho/Makefile
+          (cd desenho/source && $DEVKITPRO/tools/bin/grit ../../kritads.png -gb -gB16 -ftc -okritads)
           make -C desenho
 
       - name: Guardar o .nds
