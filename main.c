@@ -352,8 +352,6 @@ static void at(int col, int row) { iprintf("\x1b[%d;%dH", row, col); }
 
 static void hud(void) {
     consoleClear();
-    at(2, 1); iprintf("\x1b[33mKRITA DS v1.5");
-    at(1, 2); iprintf("------------------------------\x1b[39m");
     if (keysHeld() & KEY_SELECT) {   // help only while SELECT is held
         at(2, 4);  iprintf("L/R        tool");
         at(2, 6);  iprintf("A/B        size");
@@ -368,15 +366,10 @@ static void hud(void) {
         at(2, 20); iprintf("A/B        opacity %d%%", opacity * 100 / 16);
         return;
     }
-    at(2, 7);  iprintf("%s", brushes[brush]);
     at(12, 10); iprintf("%d", size);
     at(22, 10); iprintf("%d%%", opacity * 100 / 16);
     for (int l = 0; l < NL; l++) { at(3 + l * 6, 16); iprintf("%d%s", l + 1, visible[l] ? "" : " off"); }
     at(26, 14); iprintf("%s", zoomName());
-    at(5, 22); iprintf("<");
-    at(15, 22); iprintf(">");
-    at(23, 22); iprintf("START");
-    at(3, 23); iprintf(swapped ? "SELECT: back to drawing" : "SELECT: swap  hold: help");
 
     for (int n = 0; n < NB; n++) drawIcon(n, 2 + n * 3, 3, n == brush);
     BG_PALETTE_SUB[14 * 16 + 14] = ink;
@@ -689,10 +682,8 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.5\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
-        iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
-        iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
-        iprintf("\n Icons from Krita\n");
+        iprintf("\n\x1b[33m  KRITA DS v1.6\x1b[39m\n\n\n  SELECT: options\n");
+        iprintf("\x1b[20;0H Unofficial port, not based on\n Krita's source code.\n Icons from Krita.");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
             swiWaitForVBlank();
