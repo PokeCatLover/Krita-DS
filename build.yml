@@ -19,7 +19,8 @@ jobs:
           # song.mp3 -> first 40 s as raw audio (silence if there is no file)
           apt-get update -qq && apt-get install -y -qq ffmpeg
           if [ -f song.mp3 ]; then
-            ffmpeg -loglevel error -i song.mp3 -t 40 -ac 1 -ar 11025 -f s8 song.bin
+            g=$(ffmpeg -i song.mp3 -t 40 -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: -\(.*\) dB/\1/p')
+            ffmpeg -loglevel error -i song.mp3 -t 40 -ac 1 -af "volume=${g:-0}dB" -ar 11025 -f s8 song.bin
           else
             head -c 11024 /dev/zero > song.bin
           fi
