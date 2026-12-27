@@ -1,0 +1,23 @@
+name: Compilar NDS
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar
+        run: |
+          cp -r $DEVKITPRO/examples/nds/templates/arm9 desenho
+          rm -f desenho/source/*
+          cp main.c desenho/source/
+          make -C desenho
+
+      - name: Guardar o .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: desenho-nds
+          path: desenho/*.nds
