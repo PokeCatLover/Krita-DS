@@ -233,10 +233,15 @@ static int menu(const char *title, const char *const *items, int n) {
     int s = 0;
     while (pmMainLoop()) {
         consoleClear();
-        iprintf("\n\x1b[33m  %s\n\x1b[33m ------------------------------\n\x1b[39m\n", title);
-        for (int i = 0; i < n; i++) iprintf("  %c %s\n\n", i == s ? '>' : ' ', items[i]);
-        iprintf("\n  A: ok   B: back\n");
-        iprintf("\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
+        iprintf("\n\x1b[36m  K R I T A   D S\x1b[39m");
+        iprintf("\n\x1b[33m  / %s\x1b[39m", title);
+        iprintf("\n  --------------------------------\n");
+        for (int i = 0; i < n; i++) {
+            if (i == s) iprintf("\x1b[33m  >  %-27s\x1b[39m\n\n", items[i]);
+            else        iprintf("     %-27s\n\n", items[i]);
+        }
+        iprintf("\n\x1b[36m  A\x1b[39m  Select       \x1b[36mB\x1b[39m  Back\n");
+        iprintf("\n  DIGITAL ART STUDIO  /  NDS");
         int k = 0;
         while (!k && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); k = keysDown(); }
         if (k & KEY_UP) s = (s + n - 1) % n;
@@ -299,11 +304,24 @@ static void blank(void) {
 
 static void hud(void) {
     consoleClear();
-    iprintf("\n\x1b[33m  KRITA DS v1.1\n\x1b[33m ------------------------------\n\x1b[39m  Brush: %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
-    iprintf("  Layer: %d/%d %s\n  Zoom:  %s\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoomName());
-    iprintf("  L/R     brush\n  A/B     size +/-\n  Left    undo\n  Right   redo\n");
-    iprintf("  Up/Down zoom\n  X       layer\n  Y       color wheel\n  START   save and exit\n");
-    iprintf("\n SELECT +\n  pad     move\n  X       show/hide\n  Y       clear layer\n  START   export\n  A/B     opacity +/-");
+    iprintf("\n\x1b[36m  K R I T A   D S   /   STUDIO\x1b[39m");
+    iprintf("\n\x1b[33m  --------------------------------\x1b[39m");
+    iprintf("\n  TOOL     \x1b[33m%-12s\x1b[39m  SIZE  %2d", brushes[brush], size);
+    iprintf("\n  COLOR    \x1b[33m%-12s\x1b[39m  FLOW  %3d%%",
+            picked ? "Custom" : colorNames[color], opacity * 100 / 16);
+    iprintf("\n  LAYER    \x1b[36m%d / %d\x1b[39m  %s",
+            cur + 1, NL, visible[cur] ? "VISIBLE" : "HIDDEN");
+    iprintf("\n  CANVAS   %d x %d      ZOOM %s", cw, ch, zoomName());
+    iprintf("\n\x1b[33m  --------------------------------\x1b[39m");
+    iprintf("\n  L/R  Tool       A/B  Brush size");
+    iprintf("\n  LEFT Undo       RIGHT Redo");
+    iprintf("\n  UP/DOWN Zoom    X    Layer");
+    iprintf("\n  Y    Color wheel");
+    iprintf("\n\x1b[36m  SELECT + DIRECTIONS  Move canvas\x1b[39m");
+    iprintf("\n  SELECT + X  Toggle layer");
+    iprintf("\n  SELECT + Y  Clear layer");
+    iprintf("\n  SELECT + A/B  Opacity");
+    iprintf("\n\x1b[33m  START Save & exit   SELECT+START Export\x1b[39m");
 }
 
 // 256-color wheel (RGB 3-3-2), computed on the fly
@@ -561,9 +579,14 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.1\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
-        iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
-        iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
+        iprintf("\n\x1b[36m  K R I T A   D S\x1b[39m");
+        iprintf("\n\x1b[33m  DIGITAL ART STUDIO  /  v2.0\x1b[39m");
+        iprintf("\n  --------------------------------");
+        iprintf("\n\n  A   New canvas");
+        iprintf("\n  X   Open / manage files");
+        iprintf("\n  SELECT   Studio options");
+        iprintf("\n\n\x1b[33m  DRAW  /  EXPLORE  /  CREATE\x1b[39m");
+        iprintf("\n\n  Unofficial homebrew project");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
             swiWaitForVBlank();
