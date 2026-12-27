@@ -297,9 +297,10 @@ static void blank(void) {
     memset(visible, 1, NL);
 }
 
-// 24x24 tool icons, one bit per pixel.
-// From Krita's icon set (CC BY-SA 4.0); the highlighter one is our own.
-static const u32 icons[NB][24] = {
+// 24x24 icons, one bit per pixel. Tools first, then the screen icons.
+// From Krita (see README for credits); the highlighter one is our own.
+enum { I_LAYER = NB, I_HIDDEN, I_UNDO, I_REDO, I_SAVE, I_SIZE, I_OPACITY, I_WHEEL, NICONS };
+static const u32 icons[NICONS][24] = {
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x007E00,0x00FF00,0x01FF80,0x03FFC0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x03FFC0,0x01FF80,0x00FF00,0x007E00,0x000000,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x3030F8,0x3871F8,0x1871F8,0x1879F8,0x1879F8,0x1CFBF8,0x0CDBF8,0x0CDBF8,0x0FDFF8,0x079EF8,0x079EF8,0x078EF8,0x078EF8,0x030CF8,0x000000,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x7E0000,0x7F0000,0x7F8000,0x7F8000,0x7FC000,0x3FC000,0x3FC000,0x1F0000,0x0E7000,0x06F000,0x01E000,0x018F80,0x00BFC0,0x003FE0,0x003FE0,0x003FE0,0x003FE0,0x003FF0,0x003FF0,0x001FF8,0x000FFC,0x0001F8,0x000000},
@@ -308,11 +309,20 @@ static const u32 icons[NB][24] = {
     {0x000000,0x000000,0x000000,0x000000,0x0001C0,0x07B1C0,0x0FF1C0,0x0FC300,0x0FC300,0x0FC030,0x078030,0x003180,0x0033C0,0x0183C0,0x03C180,0x03C000,0x018000,0x000700,0x000700,0x000700,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000080,0x0001C0,0x000380,0x000780,0x000FC0,0x001CE0,0x003870,0x007038,0x00E01C,0x01C00E,0x03FFFE,0x07FFFC,0x0FFFF8,0x00FFF0,0x107FE0,0x303FC0,0x381F80,0x380F00,0x380600,0x100000,0x000000,0x000000},
     {0x000000,0x020000,0x060000,0x0F0800,0x1F9C00,0x3FFC00,0x7FFE00,0x3FFC00,0x1FF800,0x0FF800,0x07FC00,0x0FCE00,0x1FE700,0x1F7380,0x0E39C0,0x041CE0,0x000FF0,0x0007F8,0x0003FC,0x0001FC,0x0000FC,0x00007C,0x00000C,0x000000},
-    {0x000000,0x000300,0x200780,0x600780,0x6000C0,0x6000E0,0x6001F0,0x6003F0,0x2007F8,0x201FCC,0x303F8E,0x11FE0E,0x18FC0C,0x187000,0x0C7000,0x062000,0x030000,0x038000,0x00C000,0x007000,0x001F80,0x0003FC,0x000000,0x000000}
+    {0x000000,0x000300,0x200780,0x600780,0x6000C0,0x6000E0,0x6001F0,0x6003F0,0x2007F8,0x201FCC,0x303F8E,0x11FE0E,0x18FC0C,0x187000,0x0C7000,0x062000,0x030000,0x038000,0x00C000,0x007000,0x001F80,0x0003FC,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x1FFFC0,0x1FFF80,0x180000,0x180018,0x180038,0x180078,0x1801F0,0x1803C0,0x180780,0x180F00,0x180C00,0x183000,0x183000,0x0F00C0,0x0700C0,0x0300C0,0x01FFC0,0x00FFC0,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x0BFFF0,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0BFFF0,0x080000,0x0FFFF0,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000200,0x000300,0x000380,0x007FC0,0x00FFC0,0x01C380,0x038300,0x070200,0x060000,0x060000,0x060000,0x060000,0x070000,0x038000,0x01C000,0x00FC00,0x007C00,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x004000,0x00C000,0x01C000,0x03FE00,0x03FF00,0x01C380,0x00C1C0,0x0040E0,0x000060,0x000060,0x000060,0x000060,0x0000E0,0x0001C0,0x000380,0x003F00,0x003E00,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x01FFF0,0x02E110,0x04E110,0x08E110,0x08E110,0x08FF10,0x080010,0x080010,0x09FF90,0x090090,0x090090,0x090090,0x090090,0x090090,0x090090,0x0FFFF0,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x001FF8,0x001004,0x001404,0x061204,0x0E1304,0x0F11C4,0x1F90E4,0x1F9064,0x001004,0x001FFC,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000FF8,0x000FF8,0x020FF8,0x070FF8,0x070FF8,0x0F8FF8,0x0F8FF8,0x000FF8,0x000FF8,0x000FF8,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000},
+    {0x000000,0x007F00,0x03FFC0,0x07FFE0,0x0FC1F0,0x1FC3F8,0x3DE3BC,0x38E79C,0x38771E,0x707E0E,0x707E0E,0x7FFFFE,0x7FFFFE,0x707E0E,0x707E0E,0x38771C,0x38E79C,0x3DE3BC,0x1FC3F8,0x0FC1F0,0x07FFE0,0x03FFC0,0x007E00,0x000000}
 };
 #define ICON_TILE 512
-static void loadIcons(void) {   // turns the masks into console tiles
-    for (int n = 0; n < NB; n++)
+#define SOLID (ICON_TILE + NICONS * 9)
+static void loadIcons(void) {
+    for (int n = 0; n < NICONS; n++)
         for (int t = 0; t < 9; t++) for (int y = 0; y < 8; y++) {
             u32 bits = icons[n][t / 3 * 8 + y] >> (t % 3 * 8);
             u16 *g = con->fontBgGfx + (ICON_TILE + n * 9 + t) * 16 + y * 2;
@@ -322,22 +332,53 @@ static void loadIcons(void) {   // turns the masks into console tiles
                 g[h] = v;
             }
         }
+    for (int i = 0; i < 16; i++) con->fontBgGfx[SOLID * 16 + i] = 0xEEEE;
 }
-static void drawIcons(int row) {   // selected tool in orange
-    for (int n = 0; n < NB; n++)
-        for (int t = 0; t < 9; t++)
-            con->fontBgMap[(row + t / 3) * 32 + 2 + n * 3 + t % 3] =
-                (ICON_TILE + n * 9 + t) | ((n == brush ? 3 : 15) << 12);
+static void drawIcon(int n, int col, int row, bool on) {   // on = orange
+    for (int t = 0; t < 9; t++)
+        con->fontBgMap[(row + t / 3) * 32 + col + t % 3] = (ICON_TILE + n * 9 + t) | ((on ? 3 : 15) << 12);
 }
+static void at(int col, int row) { iprintf("\x1b[%d;%dH", row, col); }
 
 static void hud(void) {
     consoleClear();
-    iprintf("\n\x1b[33m  KRITA DS v1.2\n ------------------------------\n\x1b[39m");
-    iprintf("\n\n\n\n  Tool:  %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
-    iprintf("  Layer: %d/%d %s\n  Zoom:  %s\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoomName());
-    iprintf("  L/R tool     A/B size\n  Left undo    Right redo\n  Up/Down zoom X layer\n  Y colors     START save\n");
-    iprintf("\n SELECT +\n  pad move     X show/hide\n  Y clear      START export\n  A/B opacity");
-    drawIcons(3);
+    at(2, 1); iprintf("\x1b[33mKRITA DS v1.3");
+    at(1, 2); iprintf("------------------------------\x1b[39m");
+    if (keysHeld() & KEY_SELECT) {   // help only while SELECT is held
+        at(2, 4);  iprintf("L/R        tool");
+        at(2, 6);  iprintf("A/B        size");
+        at(2, 8);  iprintf("Up/Down    zoom");
+        at(2, 10); iprintf("X          layer");
+        at(2, 11); iprintf("Y          colors");
+        at(2, 14); iprintf("\x1b[33mWith SELECT\x1b[39m");
+        at(2, 16); iprintf("Pad        move");
+        at(2, 17); iprintf("X          show/hide");
+        at(2, 18); iprintf("Y          clear layer");
+        at(2, 19); iprintf("START      export");
+        at(2, 20); iprintf("A/B        opacity %d%%", opacity * 100 / 16);
+        return;
+    }
+    at(2, 7);  iprintf("%s", brushes[brush]);
+    at(12, 10); iprintf("%d", size);
+    at(22, 10); iprintf("%d%%", opacity * 100 / 16);
+    for (int l = 0; l < NL; l++) { at(3 + l * 6, 16); iprintf("%d%s", l + 1, visible[l] ? "" : " off"); }
+    at(26, 14); iprintf("%s", zoomName());
+    at(5, 22); iprintf("<");
+    at(15, 22); iprintf(">");
+    at(23, 22); iprintf("START");
+    at(10, 23); iprintf("SELECT: help");
+
+    for (int n = 0; n < NB; n++) drawIcon(n, 2 + n * 3, 3, n == brush);
+    BG_PALETTE_SUB[14 * 16 + 14] = ink;
+    for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++)
+        con->fontBgMap[(9 + y) * 32 + 2 + x] = SOLID | (14 << 12);
+    drawIcon(I_WHEEL, 5, 9, false);
+    drawIcon(I_SIZE, 9, 9, false);
+    drawIcon(I_OPACITY, 19, 9, false);
+    for (int l = 0; l < NL; l++) drawIcon(visible[l] ? I_LAYER : I_HIDDEN, 2 + l * 6, 13, l == cur);
+    drawIcon(I_UNDO, 4, 19, false);
+    drawIcon(I_REDO, 14, 19, false);
+    drawIcon(I_SAVE, 24, 19, false);
 }
 
 // 256-color wheel (RGB 3-3-2), computed on the fly
@@ -536,7 +577,7 @@ static void editor(int slot) {
             oy = ly - SH * zoom / 512;
             view();
         }
-        if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN))) { view(); hud(); }
+        if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN | KEY_SELECT))) { view(); hud(); }
 
         if ((held & KEY_TOUCH) && visible[cur]) {
             touchPosition p;
@@ -596,10 +637,10 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.2\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
+        iprintf("\n\x1b[33m  KRITA DS v1.3\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
         iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
         iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
-        iprintf("\n Icons: Krita, CC BY-SA 4.0\n");
+        iprintf("\n Icons from Krita\n");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
             swiWaitForVBlank();
