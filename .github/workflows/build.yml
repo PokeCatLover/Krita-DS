@@ -14,6 +14,7 @@ jobs:
           cp -r $DEVKITPRO/examples/nds/templates/arm9 desenho
           rm -f desenho/source/*
           cp main.c desenho/source/
+          sed -i "s/-lnds9/-lfat -lnds9/" desenho/Makefile
           make -C desenho
 
       - name: Guardar o .nds
