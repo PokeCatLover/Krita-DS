@@ -207,7 +207,9 @@ static void stamp(int cx, int cy) {
 static void stroke(int x0, int y0, int x1, int y1) {
     int dx = x1 - x0, dy = y1 - y0;
     int n = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
-    for (int i = 1; i <= n; i++) stamp(x0 + dx * i / n, y0 + dy * i / n);
+    int gap = 1 + size / 6;
+    for (int i = gap; i < n; i += gap) stamp(x0 + dx * i / n, y0 + dy * i / n);
+    if (n) stamp(x1, y1);
 }
 
 static void view(void) {
@@ -221,7 +223,9 @@ static void view(void) {
     bgUpdate();
 }
 static const char *zoomName(void) {
-    return zoom == 640 ? "0.4x" : zoom == 256 ? "1x" : zoom == 128 ? "2x" : "4x";
+    static char name[8];
+    sprintf(name, "%d%%", 25600 / zoom);
+    return name;
 }
 
 // simple menu: returns the chosen item, or -1 with B
@@ -295,7 +299,7 @@ static void blank(void) {
 
 static void hud(void) {
     consoleClear();
-    iprintf("\n\x1b[33m  KRITA DS v1.0.1\n\x1b[33m ------------------------------\n\x1b[39m  Brush: %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
+    iprintf("\n\x1b[33m  KRITA DS v1.1\n\x1b[33m ------------------------------\n\x1b[39m  Brush: %s\n  Color: %s\n  Size:  %d  Opacity: %d%%\n", brushes[brush], picked ? "Picked" : colorNames[color], size, opacity * 100 / 16);
     iprintf("  Layer: %d/%d %s\n  Zoom:  %s\n\n", cur + 1, NL, visible[cur] ? "" : "(hidden)", zoomName());
     iprintf("  L/R     brush\n  A/B     size +/-\n  Left    undo\n  Right   redo\n");
     iprintf("  Up/Down zoom\n  X       layer\n  Y       color wheel\n  START   save and exit\n");
@@ -429,10 +433,11 @@ static void typeText(char *text, int max) {
 }
 
 static void drawText(const char *text, int x0, int y0) {
+    int sc = size > 8 ? 8 : size;   // letters up to 64 pixels
     for (int n = 0; text[n]; n++)
-        for (int y = 0; y < 8 * size; y++) for (int x = 0; x < 8 * size; x++) {
-            int px = x0 + n * 8 * size + x, py = y0 + y;
-            if (px < 0 || px >= cw || py < 0 || py >= ch || !glyph(text[n], x / size, y / size)) continue;
+        for (int y = 0; y < 8 * sc; y++) for (int x = 0; x < 8 * sc; x++) {
+            int px = x0 + n * 8 * sc + x, py = y0 + y;
+            if (px < 0 || px >= cw || py < 0 || py >= ch || !glyph(text[n], x / sc, y / sc)) continue;
             int i = py * W + px;
             keep(cur, i);
             layer[cur][i] = mix(seen(i, cur), ink, opacity) | BIT(15);
@@ -443,6 +448,8 @@ static void drawText(const char *text, int x0, int y0) {
 static void editor(int slot) {
     int ax = 0, ay = 0;
     bool drawing = false;
+    int ticks = 0;
+    keysSetRepeat(20, 4);
     int lx = cw / 2, ly = ch / 2;   // last touched point
     cur = ox = oy = 0;
     hBase = hUndo = hTotal = 0;
@@ -452,6 +459,7 @@ static void editor(int slot) {
         swiWaitForVBlank();
         scanKeys();
         int k = keysDown(), held = keysHeld();
+        int again = keysDownRepeat() & (KEY_A | KEY_B);
         bool sel = held & KEY_SELECT;
         if ((k & KEY_START) && sel) {
             message(sdOk && exportBMP(slot) ? "Image exported!" : "Export failed");
@@ -473,27 +481,28 @@ static void editor(int slot) {
                 for (int i = 0; i < N; i++) if (layer[cur][i]) { keep(cur, i); layer[cur][i] = 0; }
                 refreshAll();
             }
-            if ((k & KEY_A) && opacity < 16) opacity += 4;
-            if ((k & KEY_B) && opacity > 4) opacity -= 4;
+            if ((again & KEY_A) && opacity < 16) opacity++;
+            if ((again & KEY_B) && opacity > 1) opacity--;
         } else {
             if (k & KEY_LEFT) undo();
             if (k & KEY_RIGHT) redo();
-            int z = zoom;
-            if (k & KEY_UP) z = zoom == 640 ? 256 : zoom == 256 ? 128 : 64;
-            if (k & KEY_DOWN) z = zoom == 64 ? 128 : zoom == 128 ? 256 : 640;
-            if (z != zoom) {
-                zoom = z;
-                ox = lx - SW * zoom / 512;
-                oy = ly - SH * zoom / 512;
-            }
             if (k & KEY_X) cur = (cur + 1) % NL;
             if (k & KEY_Y) wheel();
             if (k & KEY_L) brush = (brush + NB - 1) % NB;
             if (k & KEY_R) brush = (brush + 1) % NB;
-            if ((k & KEY_A) && size < 8) size++;
-            if ((k & KEY_B) && size > 1) size--;
+            if ((again & KEY_A) && size < 32) size++;
+            if ((again & KEY_B) && size > 1) size--;
         }
-        if (k) { view(); hud(); }
+        // hold Up/Down to zoom
+        bool zooming = !(held & KEY_SELECT) && (held & (KEY_UP | KEY_DOWN));
+        if (zooming) {
+            zoom = (held & KEY_UP) ? zoom * 31 / 32 : zoom * 33 / 32 + 1;
+            zoom = zoom < 64 ? 64 : zoom > 640 ? 640 : zoom;
+            ox = lx - SW * zoom / 512;
+            oy = ly - SH * zoom / 512;
+            view();
+        }
+        if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN))) { view(); hud(); }
 
         if ((held & KEY_TOUCH) && visible[cur]) {
             touchPosition p;
@@ -552,7 +561,7 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.0.1\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
+        iprintf("\n\x1b[33m  KRITA DS v1.1\n\x1b[33m ------------------------------\n\x1b[39m\n  Touch an icon below\n\n");
         iprintf("  A: new file\n  X: view files\n  SELECT: options\n");
         iprintf("\n\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
         int m = -1;
