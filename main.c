@@ -14,8 +14,8 @@
 #define NL 4
 #define WHITE (RGB15(31,31,31) | BIT(15))
 
-enum { PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, BUCKET, PICKER, TEXT, NB };
-static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser", "Airbrush", "Bucket", "Eyedropper", "Text"};
+enum { PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, BUCKET, PICKER, TEXT, LINE, RECT, ELLIPSE, NB };
+static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser", "Airbrush", "Bucket", "Eyedropper", "Text", "Line", "Rectangle", "Ellipse"};
 static const char *colorNames[] = {"Black", "Red", "Blue", "Green", "Yellow", "Pink", "Orange", "Purple"};
 static const u16 colors[] = {
     RGB15(0,0,0), RGB15(28,3,3), RGB15(3,8,28), RGB15(3,22,6),
@@ -25,10 +25,17 @@ static const u16 colors[] = {
 static u16 layer[NL][N];   // 0 = transparent
 static u8 mask[N], visible[NL];
 static int cw = W, ch = H, sizeId = 2;   // current board size
+// ids 0..2 match older files
+#define NSIZES 6
+static const int sizeW[NSIZES] = {128, 256, 512, 272, 32, 384};
+static const int sizeH[NSIZES] = {96, 192, 384, 384, 32, 384};
+static const int sizeZoom[NSIZES] = {128, 256, 640, 512, 48, 512};   // fits the screen
+static const char *sizeName[NSIZES] = {"Small  128x96", "DS screen  256x192", "Double  512x384",
+                                       "A4 vertical  272x384", "DS icon  32x32", "Square  384x384"};
 static void setSize(int id) {
     sizeId = id;
-    cw = 128 << id;
-    ch = 96 << id;
+    cw = sizeW[id];
+    ch = sizeH[id];
 }
 static u16 *vram;
 // song.mp3 converted by the build: 8-bit mono, 11025 Hz
@@ -40,6 +47,8 @@ static void toggleSong(void) {
     DC_FlushRange(song_bin, len);
     songId = soundPlaySample(song_bin, SoundFormat_8Bit, len, 11025, 80, 64, true, 0);
 }
+static bool stab;
+static int sym;   // 0 off, 1 vertical axis, 2 horizontal, 3 both
 static bool swapped;   // true: icons on the touch screen
 static PrintConsole *con;   // its font is used by the text tool
 static u16 ink = 0;           // current color
@@ -120,7 +129,7 @@ static void redo(void) {
     while (hUndo < hTotal && REC(hUndo).step == n) swapRec(&REC(hUndo++));
 }
 
-static void spray(int cx, int cy) {
+static void spray1(int cx, int cy) {
     int r = size * 4;
     for (int n = 0; n < size * 4; n++) {
         int x = rand() % (2 * r + 1) - r, y = rand() % (2 * r + 1) - r;
@@ -133,6 +142,12 @@ static void spray(int cx, int cy) {
     }
 }
 
+static void spray(int cx, int cy) {
+    spray1(cx, cy);
+    if (sym & 1) spray1(cw - 1 - cx, cy);
+    if (sym & 2) spray1(cx, ch - 1 - cy);
+    if (sym == 3) spray1(cw - 1 - cx, ch - 1 - cy);
+}
 #define MAXS 32768
 static int stack[MAXS];
 static bool match(int i, u16 target) { return !mask[i] && seen(i, cur) == target; }
@@ -189,7 +204,7 @@ static bool exportBMP(int slot) {
     return fclose(f) == 0 && ok;
 }
 
-static void stamp(int cx, int cy) {
+static void stamp1(int cx, int cy) {
     int rx = size, ry = size;
     if (brush == PENCIL) rx = ry = size / 2;
     if (brush == CRAYON) rx = ry = size + 2;
@@ -213,6 +228,12 @@ static void stamp(int cx, int cy) {
         *p = mix(old, c, opacity) | BIT(15);
         refresh(i);
     }
+}
+static void stamp(int cx, int cy) {
+    stamp1(cx, cy);
+    if (sym & 1) stamp1(cw - 1 - cx, cy);
+    if (sym & 2) stamp1(cx, ch - 1 - cy);
+    if (sym == 3) stamp1(cw - 1 - cx, ch - 1 - cy);
 }
 static void stroke(int x0, int y0, int x1, int y1) {
     int dx = x1 - x0, dy = y1 - y0;
@@ -296,7 +317,7 @@ static bool fileIO(int slot, bool save) {
         a = fread(visible, 1, n, f);
         b = fread(layer, 1, n * sizeof(layer[0]), f);
         u8 id = 2;
-        if (fread(&id, 1, 1, f) != 1 || id > 2) id = 2;   // older files
+        if (fread(&id, 1, 1, f) != 1 || id >= NSIZES) id = 2;   // older files
         setSize(id);
     }
     bool ok = a == n && b == n * sizeof(layer[0]);
@@ -309,7 +330,7 @@ static void blank(void) {
 
 // 24x24 icons, one bit per pixel. Tools first, then the screen icons.
 // From Krita (see README for credits); the highlighter one is our own.
-enum { I_LAYER = NB, I_HIDDEN, I_UNDO, I_REDO, I_SAVE, I_SIZE, I_OPACITY, I_WHEEL, NICONS };
+enum { I_LAYER = NB, I_HIDDEN, I_UNDO, I_REDO, I_SAVE, I_SIZE, I_OPACITY, I_WHEEL, I_STAB, I_SYMV, I_SYMH, NICONS };
 static const u32 icons[NICONS][24] = {
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x007E00,0x00FF00,0x01FF80,0x03FFC0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x07FFE0,0x03FFC0,0x01FF80,0x00FF00,0x007E00,0x000000,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x3030F8,0x3871F8,0x1871F8,0x1879F8,0x1879F8,0x1CFBF8,0x0CDBF8,0x0CDBF8,0x0FDFF8,0x079EF8,0x079EF8,0x078EF8,0x078EF8,0x030CF8,0x000000,0x000000,0x000000,0x000000,0x000000},
@@ -320,6 +341,9 @@ static const u32 icons[NICONS][24] = {
     {0x000000,0x000000,0x000080,0x0001C0,0x000380,0x000780,0x000FC0,0x001CE0,0x003870,0x007038,0x00E01C,0x01C00E,0x03FFFE,0x07FFFC,0x0FFFF8,0x00FFF0,0x107FE0,0x303FC0,0x381F80,0x380F00,0x380600,0x100000,0x000000,0x000000},
     {0x000000,0x020000,0x060000,0x0F0800,0x1F9C00,0x3FFC00,0x7FFE00,0x3FFC00,0x1FF800,0x0FF800,0x07FC00,0x0FCE00,0x1FE700,0x1F7380,0x0E39C0,0x041CE0,0x000FF0,0x0007F8,0x0003FC,0x0001FC,0x0000FC,0x00007C,0x00000C,0x000000},
     {0x000000,0x000300,0x200780,0x600780,0x6000C0,0x6000E0,0x6001F0,0x6003F0,0x2007F8,0x201FCC,0x303F8E,0x11FE0E,0x18FC0C,0x187000,0x0C7000,0x062000,0x030000,0x038000,0x00C000,0x007000,0x001F80,0x0003FC,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x180000,0x3C0000,0x1E0000,0x0F0000,0x078000,0x03C000,0x01E000,0x00F000,0x007800,0x003C00,0x001E00,0x000F00,0x000780,0x0003C0,0x0001E0,0x0000F0,0x000078,0x000038,0x000010,0x000000,0x000000},
+    {0x000000,0x7FFFFE,0x7FFFFE,0x7FFFFE,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x7FFFFE,0x7FFFFE,0x7FFFFE,0x000000},
+    {0x000000,0x007E00,0x03FFC0,0x07FFE0,0x0F81F0,0x1E0078,0x3C003C,0x38001C,0x38001C,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x70000E,0x38001C,0x38001C,0x3C003C,0x1E0078,0x0F81F0,0x07FFE0,0x03FFC0,0x007E00,0x000000},
     {0x000000,0x000000,0x000000,0x1FFFC0,0x1FFF80,0x180000,0x180018,0x180038,0x180078,0x1801F0,0x1803C0,0x180780,0x180F00,0x180C00,0x183000,0x183000,0x0F00C0,0x0700C0,0x0300C0,0x01FFC0,0x00FFC0,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x0BFFF0,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0BFFF0,0x080000,0x0FFFF0,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000200,0x000300,0x000380,0x007FC0,0x00FFC0,0x01C380,0x038300,0x070200,0x060000,0x060000,0x060000,0x060000,0x070000,0x038000,0x01C000,0x00FC00,0x007C00,0x000000,0x000000,0x000000,0x000000},
@@ -327,7 +351,10 @@ static const u32 icons[NICONS][24] = {
     {0x000000,0x000000,0x000000,0x000000,0x01FFF0,0x02E110,0x04E110,0x08E110,0x08E110,0x08FF10,0x080010,0x080010,0x09FF90,0x090090,0x090090,0x090090,0x090090,0x090090,0x090090,0x0FFFF0,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x001FF8,0x001004,0x001404,0x061204,0x0E1304,0x0F11C4,0x1F90E4,0x1F9064,0x001004,0x001FFC,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000FF8,0x000FF8,0x020FF8,0x070FF8,0x070FF8,0x0F8FF8,0x0F8FF8,0x000FF8,0x000FF8,0x000FF8,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000,0x000000},
-    {0x000000,0x007F00,0x03FFC0,0x07FFE0,0x0FC1F0,0x1FC3F8,0x3DE3BC,0x38E79C,0x38771E,0x707E0E,0x707E0E,0x7FFFFE,0x7FFFFE,0x707E0E,0x707E0E,0x38771C,0x38E79C,0x3DE3BC,0x1FC3F8,0x0FC1F0,0x07FFE0,0x03FFC0,0x007E00,0x000000}
+    {0x000000,0x007F00,0x03FFC0,0x07FFE0,0x0FC1F0,0x1FC3F8,0x3DE3BC,0x38E79C,0x38771E,0x707E0E,0x707E0E,0x7FFFFE,0x7FFFFE,0x707E0E,0x707E0E,0x38771C,0x38E79C,0x3DE3BC,0x1FC3F8,0x0FC1F0,0x07FFE0,0x03FFC0,0x007E00,0x000000},
+    {0x000000,0x000000,0x000000,0x0003F0,0x0E0078,0x1F0038,0x1F0038,0x1F0078,0x0E0070,0x0000F0,0x0E01E0,0x1F03C0,0x1F0780,0x1F0700,0x0E0F00,0x000E00,0x0E1C00,0x1F1C00,0x1F1C00,0x1F1E00,0x0E0FF0,0x000180,0x000000,0x000000},
+    {0x000000,0x000000,0x000004,0x00003C,0x0000FC,0x0003FC,0x000FFC,0x007FFC,0x01FFFC,0x07FFFC,0x1FFFFC,0x000000,0x000000,0x1FFFFC,0x07FFFC,0x01FFFC,0x003FFC,0x000FFC,0x0003FC,0x0000FC,0x00003C,0x000004,0x000000,0x000000},
+    {0x000000,0x000000,0x000000,0x002400,0x002400,0x006600,0x006600,0x00E700,0x00E700,0x00E700,0x01E780,0x01E780,0x03E7C0,0x03E7C0,0x07E7E0,0x07E7E0,0x0FE7F0,0x0FE7F0,0x0FE7F0,0x1FE7F8,0x1FE7F8,0x3FE7FC,0x000000,0x000000}
 };
 #define ICON_TILE 512
 #define SOLID (ICON_TILE + NICONS * 9)
@@ -364,6 +391,8 @@ static void hud(void) {
         at(2, 18); iprintf("Y          clear layer");
         at(2, 19); iprintf("START      export");
         at(2, 20); iprintf("A/B        opacity %d%%", opacity * 100 / 16);
+        at(2, 21); iprintf("L          stabilizer");
+        at(2, 22); iprintf("R          symmetry");
         return;
     }
     at(12, 10); iprintf("%d", size);
@@ -371,7 +400,11 @@ static void hud(void) {
     for (int l = 0; l < NL; l++) { at(3 + l * 6, 16); iprintf("%d%s", l + 1, visible[l] ? "" : " off"); }
     at(26, 14); iprintf("%s", zoomName());
 
-    for (int n = 0; n < NB; n++) drawIcon(n, 2 + n * 3, 3, n == brush);
+    for (int n = 0; n < LINE; n++) drawIcon(n, 2 + n * 3, 3, n == brush);
+    for (int n = LINE; n < NB; n++) drawIcon(n, 2 + (n - LINE) * 3, 6, n == brush);
+    drawIcon(I_STAB, 17, 6, stab);
+    drawIcon(sym == 2 ? I_SYMH : I_SYMV, 23, 6, sym != 0);
+    if (sym == 3) { at(27, 7); iprintf("x2"); }
     BG_PALETTE_SUB[14 * 16 + 14] = ink;
     for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++)
         con->fontBgMap[(9 + y) * 32 + 2 + x] = SOLID | (14 << 12);
@@ -527,7 +560,12 @@ static void drawText(const char *text, int x0, int y0) {
 
 // tap on the icon screen (positions match hud)
 static void tapIcons(int x, int y, int slot) {
-    if (y >= 24 && y < 48 && x >= 16 && x < 16 + NB * 24) brush = (x - 16) / 24;
+    if (y >= 24 && y < 48 && x >= 16 && x < 16 + LINE * 24) brush = (x - 16) / 24;
+    else if (y >= 48 && y < 72) {
+        if (x >= 16 && x < 16 + (NB - LINE) * 24) brush = LINE + (x - 16) / 24;
+        else if (x >= 136 && x < 160) stab = !stab;
+        else if (x >= 184 && x < 208) sym = (sym + 1) % 4;
+    }
     else if (y >= 72 && y < 96) {
         if (x >= 16 && x < 64) wheel();
         else if (x >= 72 && x < 96 && size < 32) size++;            // icon: more
@@ -545,16 +583,53 @@ static void tapIcons(int x, int y, int slot) {
     }
 }
 
+// calls seg() for each straight piece of the shape
+static void shape(int x0, int y0, int x1, int y1, void (*seg)(int, int, int, int)) {
+    if (brush == LINE) seg(x0, y0, x1, y1);
+    else if (brush == RECT) {
+        seg(x0, y0, x1, y0); seg(x1, y0, x1, y1);
+        seg(x1, y1, x0, y1); seg(x0, y1, x0, y0);
+    } else {
+        int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = abs(x1 - x0) / 2, ry = abs(y1 - y0) / 2;
+        int px = cx + rx, py = cy;
+        for (int i = 1; i <= 48; i++) {
+            int a = i * 32768 / 48;
+            int x = cx + rx * cosLerp(a) / 4096, y = cy + ry * sinLerp(a) / 4096;
+            seg(px, py, x, y);
+            px = x; py = y;
+        }
+    }
+}
+static bool erasing;
+static void preview(int x0, int y0, int x1, int y1) {   // on screen only
+    int dx = x1 - x0, dy = y1 - y0;
+    int n = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+    for (int i = 0; i <= n; i++) {
+        int x = x0 + (n ? dx * i / n : 0), y = y0 + (n ? dy * i / n : 0);
+        if (x < 0 || x >= cw || y < 0 || y >= ch) continue;
+        if (erasing) refresh(y * W + x);
+        else vram[y * W + x] = ink | BIT(15);
+    }
+}
+static void solid(int x0, int y0, int x1, int y1) {
+    int tool = brush;
+    brush = PEN;              // outlines are drawn with the pen
+    stamp(x0, y0);
+    stroke(x0, y0, x1, y1);
+    brush = tool;
+}
+
 static void editor(int slot) {
     int ax = 0, ay = 0;
     bool drawing = false;
     int ticks = 0, selTime = 0, tapTime = 0;
+    int sx = 0, sy = 0, x0 = 0, y0 = 0, shapeFrames = 0;   // stabilizer and shapes
     bool selUsed = false;
     keysSetRepeat(20, 4);
     int lx = cw / 2, ly = ch / 2;   // last touched point
     cur = ox = oy = 0;
     hBase = hUndo = hTotal = 0;
-    zoom = sizeId == 0 ? 128 : sizeId == 1 ? 256 : 640;
+    zoom = sizeZoom[sizeId];
     refreshAll(); view(); hud();
     while (pmMainLoop()) {
         swiWaitForVBlank();
@@ -579,6 +654,8 @@ static void editor(int slot) {
             continue;
         }
         if (sel) {   // SELECT + button
+            if (k & KEY_L) stab = !stab;
+            if (k & KEY_R) sym = (sym + 1) % 4;
             if (k & KEY_LEFT) ox -= step;
             if (k & KEY_RIGHT) ox += step;
             if (k & KEY_UP) oy -= step;
@@ -605,13 +682,24 @@ static void editor(int slot) {
         bool zooming = !(held & KEY_SELECT) && (held & (KEY_UP | KEY_DOWN));
         if (zooming) {
             zoom = (held & KEY_UP) ? zoom * 31 / 32 : zoom * 33 / 32 + 1;
-            zoom = zoom < 64 ? 64 : zoom > 640 ? 640 : zoom;
+            zoom = zoom < 32 ? 32 : zoom > 640 ? 640 : zoom;
             ox = lx - SW * zoom / 512;
             oy = ly - SH * zoom / 512;
             view();
         }
         if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN | KEY_SELECT))) { view(); hud(); }
 
+        // lifting the stylus turns the preview into a real shape
+        if (!(keysHeld() & KEY_TOUCH) || swapped || brush < LINE) {
+            if (shapeFrames > 1 && brush < LINE) refreshAll();   // tool changed: cancel
+            else if (shapeFrames > 1) {
+                erasing = true; shape(x0, y0, ax, ay, preview);
+                step_id++;
+                memset(mask, 0, sizeof(mask));
+                shape(x0, y0, ax, ay, solid);
+            }
+            shapeFrames = 0;
+        }
         if (swapped) {
             drawing = false;
             if (keysHeld() & KEY_TOUCH) {
@@ -632,6 +720,15 @@ static void editor(int slot) {
                 if (inside) { ink = seen(y * W + x, NL - 1) & 0x7FFF; picked = true; }
                 if (!drawing) hud();
                 drawing = true;
+            } else if (brush >= LINE) {
+                if (++shapeFrames == 2) {          // start point
+                    x0 = ax = x; y0 = ay = y;
+                } else if (shapeFrames > 2 && (x != ax || y != ay)) {
+                    erasing = true; shape(x0, y0, ax, ay, preview);
+                    ax = x; ay = y;
+                    erasing = false; shape(x0, y0, ax, ay, preview);
+                }
+                drawing = true;
             } else if (brush == TEXT) {
                 if (!drawing && inside) {
                     char text[25];
@@ -641,6 +738,11 @@ static void editor(int slot) {
                 }
                 drawing = true;
             } else {
+                if (stab && brush != BUCKET) {     // follow the stylus smoothly
+                    if (!drawing) { sx = x * 16; sy = y * 16; }
+                    else { sx += (x * 16 - sx) / 4; sy += (y * 16 - sy) / 4; }
+                    x = sx / 16; y = sy / 16;
+                }
                 if (!drawing) {
                     step_id++;
                     memset(mask, 0, sizeof(mask));
@@ -682,7 +784,7 @@ int main(void) {
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v1.6\x1b[39m\n\n\n  SELECT: options\n");
+        iprintf("\n\x1b[33m  KRITA DS v2.0\x1b[39m\n\n\n  SELECT: options\n");
         iprintf("\x1b[20;0H Unofficial port, not based on\n Krita's source code.\n Icons from Krita.");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
@@ -712,8 +814,7 @@ int main(void) {
         if (!sdOk) {
             message("No SD card: cannot save");
             if (m == 0) {
-                const char *sz[] = {"Small  128x96", "DS screen  256x192", "Double  512x384"};
-                int z = menu("BOARD SIZE", sz, 3);
+                int z = menu("BOARD SIZE", sizeName, NSIZES);
                 if (z < 0) continue;
                 setSize(z);
                 editor(0);
@@ -727,8 +828,7 @@ int main(void) {
         const char *yn[] = {"No", "Yes"};
         if (m == 0) {
             if (used && menu("Overwrite this file?", yn, 2) != 1) continue;
-            const char *sz[] = {"Small  128x96", "DS screen  256x192", "Double  512x384"};
-            int z = menu("BOARD SIZE", sz, 3);
+            int z = menu("BOARD SIZE", sizeName, NSIZES);
             if (z < 0) continue;
             setSize(z);
             refreshAll();
