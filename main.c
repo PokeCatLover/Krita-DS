@@ -610,6 +610,42 @@ static void drawText(const char *text, int x0, int y0) {
         }
 }
 
+// calls seg() for each straight piece of the shape
+static void shape(int x0, int y0, int x1, int y1, void (*seg)(int, int, int, int)) {
+    if (brush == LINE) seg(x0, y0, x1, y1);
+    else if (brush == RECT) {
+        seg(x0, y0, x1, y0); seg(x1, y0, x1, y1);
+        seg(x1, y1, x0, y1); seg(x0, y1, x0, y0);
+    } else {
+        int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = abs(x1 - x0) / 2, ry = abs(y1 - y0) / 2;
+        int px = cx + rx, py = cy;
+        for (int i = 1; i <= 48; i++) {
+            int a = i * 32768 / 48;
+            int x = cx + rx * cosLerp(a) / 4096, y = cy + ry * sinLerp(a) / 4096;
+            seg(px, py, x, y);
+            px = x; py = y;
+        }
+    }
+}
+static bool erasing;
+static void preview(int x0, int y0, int x1, int y1) {   // on screen only
+    int dx = x1 - x0, dy = y1 - y0;
+    int n = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+    for (int i = 0; i <= n; i++) {
+        int x = x0 + (n ? dx * i / n : 0), y = y0 + (n ? dy * i / n : 0);
+        if (x < 0 || x >= cw || y < 0 || y >= ch) continue;
+        if (erasing) refresh(y * W + x);
+        else vram[y * W + x] = ink | BIT(15);
+    }
+}
+static void solid(int x0, int y0, int x1, int y1) {
+    int tool = brush;
+    brush = PEN;              // outlines are drawn with the pen
+    stamp(x0, y0);
+    stroke(x0, y0, x1, y1);
+    brush = tool;
+}
+
 static void barTap(int x, int y) {
     if (!barOn) { barOn = true; return; }
     if (x >= 56) { if (x < 88) undo(); else redo(); return; }
