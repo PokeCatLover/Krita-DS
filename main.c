@@ -455,7 +455,7 @@ static void cursor(int cx, int cy, bool erase) {
 static void wheel(void) {
     lcdMainOnBottom();
     int z = zoom, x0 = ox, y0 = oy;
-    zoom = 256; ox = oy = 0; view();
+    zoom = 256; ox = oy = 0; bgSetScale(bg, 256, 256); bgSetScroll(bg, 0, 0); bgUpdate();
     for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) {
         u16 c = wheelAt(x, y);
         vram[y * W + x] = c ? c : (RGB15(24,24,24) | BIT(15));
@@ -780,11 +780,11 @@ int main(void) {
     while (pmMainLoop()) {
         swapped = false; lcdMainOnBottom();
         blank();
-        zoom = 256; ox = oy = 0; view();
+        zoom = 256; ox = oy = 0; bgSetScale(bg, 256, 256); bgSetScroll(bg, 0, 0); bgUpdate();
         for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++)
             vram[y * W + x] = image[y * SW + x] | BIT(15);
         consoleClear();
-        iprintf("\n\x1b[33m  KRITA DS v2.0\x1b[39m\n\n\n  SELECT: options\n");
+        iprintf("\n\x1b[33m  KRITA DS v2.0.1\x1b[39m\n\n\n  SELECT: options\n");
         iprintf("\x1b[20;0H Unofficial port, not based on\n Krita's source code.\n Icons from Krita.");
         int m = -1;
         while (m < 0 && pmMainLoop()) {
