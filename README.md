@@ -20,6 +20,10 @@ Hold SELECT for help.
 - Music: "Gymnopedie No. 1" (Erik Satie), performed by Kevin MacLeod (incompetech.com).
   CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ (first 40 s, mono, 8-bit)
 
-  ##If you liked....
+ ## Made with AI help
 
-  Try too the original Krita,https://krita.org/pt-br/download/
+The code was written with the help of an AI (Claude).
+
+## If you liked it...
+
+Try the original Krita too: https://krita.org/pt-br/download/
