@@ -52,6 +52,7 @@ static bool stab;
 static int sym;   // 0 off, 1 vertical axis, 2 horizontal, 3 both
 static const bool swapped = false;
 static int curSlot;
+static int nl = 1;   // layers in use
 static PrintConsole *con;   // its font is used by the text tool
 static u16 ink = 0;           // current color
 static bool picked;
@@ -404,8 +405,8 @@ static void hud(void) {
     at(26, 3); iprintf("%dpx", size);
     drawIcon(I_OPACITY, 9, 6, false); slider(7, opacity, 16);
     at(26, 7); iprintf("%d%%", opacity * 100 / 16);
-    for (int l = 0; l < NL; l++) {   // layer 4 on top, like Krita
-        int row = 10 + (NL - 1 - l) * 3;
+    for (int l = 0; l < nl; l++) {   // newest on top, like Krita
+        int row = 10 + (nl - 1 - l) * 3;
         drawIcon(visible[l] ? I_LAYER : I_HIDDEN, 2, row, l == cur);
         at(6, row + 1); iprintf("%d", l + 1);
         if (l == cur) for (int x = 8; x < 30; x++) solidAt(x, row + 1, 3);
@@ -415,22 +416,29 @@ static void hud(void) {
 
 
 // small toolbar over the drawing: 16x16 sprites
-#define BAR 18
+#define BAR 19
 #define NSIDE 15   // two columns; then undo, redo and the "show" button
 static const int side[BAR] = {PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, PIXEL, BUCKET, PICKER,
-    TEXT, LINE, RECT, ELLIPSE, -1, -2, I_UNDO, I_REDO, -3};
+    TEXT, LINE, RECT, ELLIPSE, -1, -2, I_UNDO, I_REDO, -4, -3};   // -4: new layer
 static u16 *barGfx[BAR];
 static bool barOn = true;
 static void barIcon(int slot, int icon) {   // -1 colour, -2 hide, -3 show
     u16 *g = barGfx[slot];
     for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
         int v = 0;
-        if (x < 24 && y < 24) {
-            bool on = icon >= 0 ? (icons[icon][y] >> x) & 1
-                    : icon == -2 ? x > 5 && x < 18 && (abs(x - y) <= 1 || abs(x + y - 23) <= 1)
-                    : icon == -3 && x > 4 && x < 19 && (y == 6 || y == 12 || y == 18);
+        if (x < 18 && y < 18) {
+            int u = x - 1, w = y - 1;
+            bool on = false;
+            if (u >= 0 && u < 16 && w >= 0 && w < 16) {
+                if (icon >= 0) {
+                    int p = u * 3 / 2, q = w * 3 / 2;
+                    on = ((icons[icon][q] | icons[icon][q + 1]) >> p) & 3;
+                } else if (icon == -2) on = u > 3 && u < 12 && (abs(u - w) <= 1 || abs(u + w - 15) <= 1);
+                else if (icon == -3) on = u > 2 && u < 13 && (w == 4 || w == 8 || w == 12);
+                else if (icon == -4) on = u > 2 && u < 13 && w > 2 && w < 13 && (u == 7 || u == 8 || w == 7 || w == 8);
+            }
             v = on ? 1 : 2;
-            if (icon == -1) v = x < 3 || y < 3 || x > 20 || y > 20 ? 2 : 3;
+            if (icon == -1) v = x < 2 || y < 2 || x > 15 || y > 15 ? 2 : 3;
         }
         int i = ((y / 8) * 4 + x / 8) * 16 + (y % 8) * 2 + (x % 8) / 4, sh = (x % 4) * 4;
         g[i] = (g[i] & ~(15 << sh)) | (v << sh);
@@ -452,16 +460,16 @@ static void barShow(bool on) {
     SPRITE_PALETTE[3] = ink;
     for (int i = 0; i < BAR; i++) {
         bool show = on && (i == BAR - 1 ? !barOn : barOn);
-        int x = i < NSIDE ? (i % 2) * 24 : i == BAR - 1 ? 0 : 56 + (i - NSIDE) * 32;
-        int y = i < NSIDE ? (i / 2) * 24 : i == BAR - 1 ? 168 : 0;
+        int x = i < NSIDE ? (i % 2) * 22 + 1 : i == BAR - 1 ? 1 : 190 + (i - NSIDE) * 22;
+        int y = i < NSIDE ? (i / 2) * 22 + 1 : 173;
         oamSet(&oamMain, i, x, y, 0, i < NSIDE && side[i] == brush, SpriteSize_32x32,
                SpriteColorFormat_16Color, barGfx[i], -1, false, !show, false, false, false);
     }
     oamUpdate(&oamMain);
 }
 static bool onBar(int x, int y) {
-    if (!barOn) return x < 24 && y >= 168;
-    return x < 48 || (y < 24 && x >= 56 && x < 120);
+    if (!barOn) return x < 22 && y >= 170;
+    return (x < 44 && y < 176) || (y >= 170 && x >= 188);
 }
 
 static u16 rgb332(int r, int g, int b) {
@@ -648,8 +656,14 @@ static void solid(int x0, int y0, int x1, int y1) {
 
 static void barTap(int x, int y) {
     if (!barOn) { barOn = true; return; }
-    if (x >= 56) { if (x < 88) undo(); else redo(); return; }
-    int b = y / 24 * 2 + x / 24;
+    if (x >= 188) {                     // bottom right corner
+        int c = (x - 188) / 22;
+        if (c == 0) undo();
+        else if (c == 1) redo();
+        else if (nl < NL) { cur = nl++; visible[cur] = 1; refreshAll(); }
+        return;
+    }
+    int b = y / 22 * 2 + x / 22;
     if (b >= NSIDE) return;
     if (side[b] >= 0) brush = side[b];
     else if (side[b] == -1) wheel();
@@ -667,6 +681,9 @@ static void editor(int slot) {
     keysSetRepeat(20, 4);
     int lx = cw / 2, ly = ch / 2;   // last touched point
     cur = ox = oy = 0;
+    nl = 1;   // count the layers that already have paint
+    for (int l = 1; l < NL; l++)
+        for (int i = 0; i < N; i++) if (layer[l][i]) { nl = l + 1; break; }
     hBase = hUndo = hTotal = 0;
     zoom = sizeZoom[sizeId];
     refreshAll(); view(); hud();
@@ -704,7 +721,7 @@ static void editor(int slot) {
         } else {
             if (k & KEY_LEFT) undo();
             if (k & KEY_RIGHT) redo();
-            if (k & KEY_X) cur = (cur + 1) % NL;
+            if (k & KEY_X) cur = (cur + 1) % nl;
             if (k & KEY_Y) wheel();
             if (k & KEY_L) brush = (brush + NB - 1) % NB;
             if (k & KEY_R) brush = (brush + 1) % NB;
