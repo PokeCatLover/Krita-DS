@@ -26,10 +26,10 @@ jobs:
           fi
           $DEVKITPRO/tools/bin/bin2s song.bin > desenho/source/song.s
           make -C desenho
-          cp desenho/*.nds KritaDS2.0.nds
+          cp desenho/*.nds KritaDS5.0.nds
 
       - name: Guardar o .nds
         uses: actions/upload-artifact@v4
         with:
-          name: KritaDS2.0
-          path: KritaDS2.0.nds
+          name: KritaDS5.0
+          path: KritaDS5.0.nds
