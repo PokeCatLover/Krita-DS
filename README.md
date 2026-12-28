@@ -19,3 +19,7 @@ Hold SELECT for help.
   https://openfontlicense.org
 - Music: "Gymnopedie No. 1" (Erik Satie), performed by Kevin MacLeod (incompetech.com).
   CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ (first 40 s, mono, 8-bit)
+
+  ##If you liked....
+
+  Try too the original Krita,https://krita.org/pt-br/download/
