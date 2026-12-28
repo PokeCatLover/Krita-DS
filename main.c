@@ -469,6 +469,7 @@ static void hud(void) {
     }
     at(1, 0); iprintf("%d  %dx%d  %s", curSlot + 1, cw, ch, zoomName());
     at(1, 9); iprintf("\x1b[33mLayers\x1b[39m");
+    at(1, 1); iprintf("\x1b[33m%s\x1b[39m", brushes[brush]);   // tool name
     drawIcon(brush, 1, 2, true);
     BG_PALETTE_SUB[14 * 16 + 14] = ink;
     for (int i = 0; i < 9; i++) solidAt(5 + i % 3, 2 + i / 3, 14);
