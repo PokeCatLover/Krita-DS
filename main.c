@@ -14,9 +14,9 @@
 #define NL 4
 #define WHITE (RGB15(31,31,31) | BIT(15))
 
-enum { PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, BUCKET, PICKER, TEXT, LINE, RECT, ELLIPSE, PIXEL, INK, SMUDGE, CALLI, CHARCOAL, MOVE, HAND, SELTOOL, NB };
+enum { PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, BUCKET, PICKER, TEXT, LINE, RECT, ELLIPSE, PIXEL, INK, SMUDGE, CALLI, CHARCOAL, MOVE, HAND, SELTOOL, GRAD, NB };
 #define ISSHAPE(b) ((b) >= LINE && (b) <= ELLIPSE)
-static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser", "Airbrush", "Bucket", "Eyedropper", "Text", "Line", "Rectangle", "Ellipse", "Pixel", "Ink", "Smudge", "Calligraphy", "Charcoal", "Move", "Hand", "Select"};
+static const char *brushes[] = {"Pen", "Pencil", "Crayon", "Highlighter", "Eraser", "Airbrush", "Bucket", "Eyedropper", "Text", "Line", "Rectangle", "Ellipse", "Pixel", "Ink", "Smudge", "Calligraphy", "Charcoal", "Move", "Hand", "Select", "Gradient"};
 static const char *colorNames[] = {"Black", "Red", "Blue", "Green", "Yellow", "Pink", "Orange", "Purple"};
 static const u16 colors[] = {
     RGB15(0,0,0), RGB15(28,3,3), RGB15(3,8,28), RGB15(3,22,6),
@@ -27,12 +27,13 @@ static u16 layer[NL][N];   // 0 = transparent
 static u8 mask[N], visible[NL];
 static int cw = W, ch = H, sizeId = 2;   // current board size
 // ids 0..2 match older files
-#define NSIZES 6
-static const int sizeW[NSIZES] = {128, 256, 512, 272, 32, 384};
-static const int sizeH[NSIZES] = {96, 192, 384, 384, 32, 384};
-static const int sizeZoom[NSIZES] = {128, 256, 640, 512, 48, 512};   // fits the screen
+#define NSIZES 10
+static const int sizeW[NSIZES] = {128, 256, 512, 272, 32, 384, 384, 256, 512, 64};
+static const int sizeH[NSIZES] = {96, 192, 384, 384, 32, 384, 272, 384, 288, 64};
+static const int sizeZoom[NSIZES] = {128, 256, 640, 512, 48, 512, 512, 512, 512, 96};   // fits the screen
 static const char *sizeName[NSIZES] = {"Small  128x96", "DS screen  256x192", "Double  512x384",
-                                       "A4 vertical  272x384", "DS icon  32x32", "Square  384x384"};
+                                       "A4 vertical  272x384", "DS icon  32x32", "Square  384x384",
+    "A4 landscape  384x272", "Both screens  256x384", "Wide  512x288", "Big icon  64x64"};
 static void setSize(int id) {
     sizeId = id;
     cw = sizeW[id];
@@ -52,6 +53,7 @@ static bool stab;
 static int sym;   // 0 off, 1 vertical axis, 2 horizontal, 3 both
 static const bool swapped = false;
 static int curSlot;
+static bool mirror;
 static bool alock;   // alpha lock: paint only over existing pixels
 static int nl = 1;   // layers in use
 static PrintConsole *con;   // its font is used by the text tool
@@ -186,26 +188,56 @@ static void bucket(int x, int y) {
     }
 }
 
-// saves what is on screen as a 24-bit BMP
-static bool exportBMP(int slot) {
+// saves the picture as a PNG (stored, without compression)
+static u32 crc, adA, adB;
+static void put(FILE *f, const void *data, int n) {
+    const u8 *p = data;
+    fwrite(p, 1, n, f);
+    while (n--) {
+        crc ^= *p++;
+        for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & -(crc & 1));
+    }
+}
+static void put32(FILE *f, u32 v) {
+    u8 b[4] = {v >> 24, v >> 16, v >> 8, v};
+    put(f, b, 4);
+}
+static void chunk(FILE *f, const char *type, u32 len) {
+    put32(f, len);
+    crc = 0xFFFFFFFFu;
+    put(f, type, 4);
+}
+static bool exportPNG(int slot) {
     char path[32];
-    sprintf(path, "/kritads%d.bmp", slot + 1);
+    sprintf(path, "/kritads%d.png", slot + 1);
     FILE *f = fopen(path, "wb");
     if (!f) return false;
-    u8 h[54] = {'B', 'M'}, row[W * 3];
-    u32 bytes = 54 + cw * ch * 3;
-    memcpy(h + 2, &bytes, 4);
-    h[10] = 54; h[14] = 40; h[18] = cw & 255; h[19] = cw >> 8; h[22] = ch & 255; h[23] = ch >> 8; h[26] = 1; h[28] = 24;
-    bool ok = fwrite(h, 1, 54, f) == 54;
-    for (int y = ch - 1; y >= 0 && ok; y--) {
+    static u8 row[W * 3 + 1];
+    int n = cw * 3 + 1;
+    put(f, "\x89PNG\r\n\x1a\n", 8);
+    chunk(f, "IHDR", 13);
+    put32(f, cw); put32(f, ch);
+    put(f, "\x08\x02\0\0\0", 5);
+    put32(f, ~crc);
+    chunk(f, "IDAT", 2 + ch * (5 + n) + 4);
+    put(f, "\x78\x01", 2);
+    adA = 1; adB = 0;
+    for (int y = 0; y < ch; y++) {
+        row[0] = 0;
         for (int x = 0; x < cw; x++) {
             u16 c = seen(y * W + x, NL - 1);
-            row[x * 3] = ((c >> 10) & 31) * 255 / 31;
-            row[x * 3 + 1] = ((c >> 5) & 31) * 255 / 31;
-            row[x * 3 + 2] = (c & 31) * 255 / 31;
+            for (int k = 0; k < 3; k++) row[1 + x * 3 + k] = ((c >> (5 * k)) & 31) * 255 / 31;
         }
-        ok = fwrite(row, 1, cw * 3, f) == (size_t)(cw * 3);
+        u8 head[5] = {y == ch - 1, n & 255, n >> 8, ~n & 255, (~n >> 8) & 255};
+        put(f, head, 5);
+        put(f, row, n);
+        for (int i = 0; i < n; i++) { adA = (adA + row[i]) % 65521; adB = (adB + adA) % 65521; }
     }
+    put32(f, adB << 16 | adA);
+    put32(f, ~crc);
+    chunk(f, "IEND", 0);
+    put32(f, ~crc);
+    bool ok = !ferror(f);
     return fclose(f) == 0 && ok;
 }
 
@@ -281,8 +313,8 @@ static void view(void) {
     int vw = SW * zoom / 256, vh = SH * zoom / 256;   // board area on screen
     ox = ox < 32 - vw ? 32 - vw : ox > cw - 32 ? cw - 32 : ox;   // keep a bit of the board
     oy = oy < 32 - vh ? 32 - vh : oy > ch - 32 ? ch - 32 : oy;
-    bgSetScale(bg, zoom, zoom);
-    bgSetScroll(bg, ox, oy);
+    bgSetScale(bg, mirror ? -zoom : zoom, zoom);
+    bgSetScroll(bg, mirror ? ox + SW * zoom / 256 - 1 : ox, oy);
     bgUpdate();
 }
 static const char *zoomName(void) {
@@ -297,7 +329,7 @@ static int menu(const char *title, const char *const *items, int n) {
     while (pmMainLoop()) {
         consoleClear();
         iprintf("\n\x1b[33m  %s\n\x1b[33m ------------------------------\n\x1b[39m\n", title);
-        for (int i = 0; i < n; i++) iprintf("  %c %s\n\n", i == s ? '>' : ' ', items[i]);
+        for (int i = 0; i < n; i++) iprintf(n > 5 ? "  %c %s\n" : "  %c %s\n\n", i == s ? '>' : ' ', items[i]);
         iprintf("\n  A: ok   B: back\n");
         iprintf("\n Note: this is not an official\n port and is not based on\n Krita's source code.\n");
         int k = 0;
@@ -375,6 +407,7 @@ static const u32 icons[NICONS][24] = {
     {0x000000,0x001000,0x003800,0x007C00,0x007C00,0x00FE00,0x01FF00,0x003000,0x043040,0x0C3060,0x1C3070,0x7C307C,0xFFFFFE,0x7FFFFC,0x1C3070,0x0C3060,0x043040,0x003000,0x01FF00,0x00FE00,0x007C00,0x007C00,0x003800,0x001000},
     {0x000000,0x000000,0x000000,0x001C00,0x01DC00,0x01DC00,0x01DDC0,0x1DDDC0,0x1DDDC0,0x1DDDC0,0x1DDDE0,0x1DDDFC,0x1DDDF8,0x1DDDF8,0x1FFFF0,0x1FFFF0,0x1FFFE0,0x0FFFE0,0x0FFFC0,0x0FFF80,0x0FFF80,0x03FF00,0x01FE00,0x000000},
     {0x000000,0x000000,0x000000,0x1F9E78,0x1F9E78,0x180018,0x180018,0x000000,0x000000,0x180018,0x180018,0x180018,0x180018,0x000000,0x000000,0x180018,0x180018,0x180018,0x180018,0x079E78,0x079E78,0x000000,0x000000,0x000000},
+    {0x000000,0x000000,0x3FFFFC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x200AFC,0x2155FC,0x3FFFFC,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x1FFFC0,0x1FFF80,0x180000,0x180018,0x180038,0x180078,0x1801F0,0x1803C0,0x180780,0x180F00,0x180C00,0x183000,0x183000,0x0F00C0,0x0700C0,0x0300C0,0x01FFC0,0x00FFC0,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000000,0x0BFFF0,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0A0010,0x0BFFF0,0x080000,0x0FFFF0,0x000000,0x000000,0x000000,0x000000},
     {0x000000,0x000000,0x000000,0x000200,0x000300,0x000380,0x007FC0,0x00FFC0,0x01C380,0x038300,0x070200,0x060000,0x060000,0x060000,0x060000,0x070000,0x038000,0x01C000,0x00FC00,0x007C00,0x000000,0x000000,0x000000,0x000000},
@@ -430,11 +463,12 @@ static void hud(void) {
         helpItem(17, 2, "A/B", I_OPACITY); helpItem(17, 5, "L", I_STAB);
         helpItem(17, 8, "R", I_SYMV);      helpItem(17, 11, "X", I_HIDDEN);
         at(17, 16); iprintf("Y      DEL");
-        at(17, 18); iprintf("START  BMP");
+        at(17, 18); iprintf("START  PNG");
         at(17, 20); iprintf("Pad    MOVE");
         return;
     }
     at(1, 0); iprintf("%d  %dx%d  %s", curSlot + 1, cw, ch, zoomName());
+    at(1, 9); iprintf("\x1b[33mLayers\x1b[39m");
     drawIcon(brush, 1, 2, true);
     BG_PALETTE_SUB[14 * 16 + 14] = ink;
     for (int i = 0; i < 9; i++) solidAt(5 + i % 3, 2 + i / 3, 14);
@@ -455,10 +489,14 @@ static void hud(void) {
 
 
 // small toolbar over the drawing: 16x16 sprites
-#define BAR 27
-#define NSIDE 23   // two columns; then undo, redo and the "show" button
-static const int side[BAR] = {PEN, PENCIL, CRAYON, MARKER, ERASER, SPRAY, PIXEL, BUCKET, PICKER,
-    TEXT, LINE, RECT, ELLIPSE, INK, SMUDGE, CALLI, CHARCOAL, MOVE, HAND, SELTOOL, -5, -1, -2, I_UNDO, I_REDO, -4, -3};   // -4: new layer
+#define BAR 30
+#define NSIDE 26
+#define NLEFT2 16   // two columns; then undo, redo and the "show" button
+static const int side[BAR] = {
+    PEN, PENCIL, CRAYON, MARKER, INK, CALLI, CHARCOAL, PIXEL,         // left, 2 columns
+    SPRAY, SMUDGE, ERASER, BUCKET, LINE, RECT, ELLIPSE, TEXT,
+    PICKER, MOVE, HAND, SELTOOL, GRAD, -5, -6, -7, -1, -2,                  // top row
+    I_UNDO, I_REDO, -4, -3};   // -4: new layer
 static u16 *barGfx[BAR];
 static bool barOn = true;
 static void barIcon(int slot, int icon) {   // -1 colour, -2 hide, -3 show
@@ -475,6 +513,8 @@ static void barIcon(int slot, int icon) {   // -1 colour, -2 hide, -3 show
                 } else if (icon == -2) on = u > 3 && u < 12 && (abs(u - w) <= 1 || abs(u + w - 15) <= 1);
                 else if (icon == -3) on = u > 2 && u < 13 && (w == 4 || w == 8 || w == 12);
                 else if (icon == -5) on = (u > 2 && u < 13 && w > 6 && w < 15) || ((u == 5 || u == 10) && w > 2 && w < 7) || (w == 2 && u > 5 && u < 10);
+                else if (icon == -6) on = (u < 7 && abs(w - 8) <= u) || (u > 8 && abs(w - 8) <= 15 - u);
+                else if (icon == -7) on = ((w == 7 || w == 8) && u > 2 && u < 13) || (u < 5 && abs(w - 8) <= u) || (u > 10 && abs(w - 8) <= 15 - u);
                 else if (icon == -4) on = u > 2 && u < 13 && w > 2 && w < 13 && (u == 7 || u == 8 || w == 7 || w == 8);
             }
             v = on ? 1 : 2;
@@ -500,29 +540,25 @@ static void barShow(bool on) {
     SPRITE_PALETTE[3] = ink;
     for (int i = 0; i < BAR; i++) {
         bool show = on && (i == BAR - 1 ? !barOn : barOn);
-        int x = i < NSIDE ? (i % 3) * 22 + 1 : i == BAR - 1 ? 1 : 190 + (i - NSIDE) * 22;
-        int y = i < NSIDE ? (i / 3) * 22 + 1 : 173;
-        oamSet(&oamMain, i, x, y, 0, i < NSIDE && (side[i] == brush || (side[i] == -5 && alock)), SpriteSize_32x32,
+        int x = i < NSIDE ? i < NLEFT2 ? (i % 2) * 22 + 1 : 45 + (i - NLEFT2) * 21 : i == BAR - 1 ? 1 : 190 + (i - NSIDE) * 22;
+        int y = i < NSIDE ? i < NLEFT2 ? (i / 2) * 22 + 1 : 1 : 173;
+        oamSet(&oamMain, i, x, y, 0, i < NSIDE && (side[i] == brush || (side[i] == -5 && alock) || (side[i] == -7 && mirror)), SpriteSize_32x32,
                SpriteColorFormat_16Color, barGfx[i], -1, false, !show, false, false, false);
     }
     oamUpdate(&oamMain);
 }
 static bool onBar(int x, int y) {
     if (!barOn) return x < 22 && y >= 170;
-    return (x < 66 && y < 176) || (y >= 170 && x >= 188);
+    return (x < 44 && y < 176) || (y < 22 && x >= 44 && x < 254) || (y >= 170 && x >= 188);
 }
 
-static u16 rgb332(int r, int g, int b) {
-    r = (r * 7 + 15) / 31; g = (g * 7 + 15) / 31; b = (b * 3 + 15) / 31;
-    return RGB15(r * 31 / 7, g * 31 / 7, b * 31 / 3);
-}
 static u16 hsv(int h, int s, int v) {   // h 0..1023, s and v 0..31
     int h6 = h * 6, sec = h6 / 1024 % 6, f = h6 % 1024 * 31 / 1023, c[3], d = 31 - f;
     c[0] = sec == 0 || sec == 5 ? 31 : sec == 1 ? d : sec == 4 ? f : 0;
     c[1] = sec == 1 || sec == 2 ? 31 : sec == 0 ? f : sec == 3 ? d : 0;
     c[2] = sec == 3 || sec == 4 ? 31 : sec == 2 ? f : sec == 5 ? d : 0;
     for (int i = 0; i < 3; i++) c[i] = v * (31 - s * (31 - c[i]) / 31) / 31;
-    return rgb332(c[0], c[1], c[2]) | BIT(15);
+    return RGB15(c[0], c[1], c[2]) | BIT(15);   // all 15 bits
 }
 static void box(int x0, int y0, int w, int h, u16 c) {
     for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++) vram[y * W + x] = c | BIT(15);
@@ -531,6 +567,7 @@ static int hueAt(int dx, int dy) {
     int sum = abs(dx) + abs(dy), t = sum ? dy * 256 / sum : 0;
     return (dx >= 0 ? (dy >= 0 ? t : 1024 + t) : 512 - t) & 1023;
 }
+static u16 recent[6] = {0, 0x7FFF, 0x001F, 0x7C00, 0x03E0, 0x03FF};
 static void wheel(void) {
     static int h = 0, sa = 31, va = 31;
     barShow(false);
@@ -550,6 +587,7 @@ static void wheel(void) {
         if (i < 0) box(219 + i, 141 + i, 1, 3, RGB15(31,31,31));
         box(219 + i + 7, 141 - i - 7, 1, 3, RGB15(31,31,31));
     }
+    for (int i = 0; i < 6; i++) box(200 + i % 3 * 17, 94 + i / 3 * 17, 15, 15, recent[i]);
     while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
     int frames = 0;
     bool ok = false;
@@ -573,6 +611,9 @@ static void wheel(void) {
         touchRead(&p);
         int dx = p.px - 96, dy = p.py - 96, d = dx * dx + dy * dy;
         if (frames == 2) {
+            if (p.px >= 200 && p.px < 251 && p.py >= 94 && p.py < 128) {
+                ink = recent[(p.py - 94) / 17 * 3 + (p.px - 200) / 17]; picked = true; break;
+            }
             if (p.px >= 196 && p.py >= 128) { ok = p.py < 158; break; }
             part = d >= 68 * 68 && d <= 96 * 96 ? 1 : p.px >= 42 && p.px < 150 && p.py >= 42 && p.py < 150 ? 2 : 0;
         }
@@ -583,7 +624,11 @@ static void wheel(void) {
             sa = a * 31 / 99; va = 31 - b * 31 / 99; redraw = true;
         }
     }
-    if (ok) { ink = hsv(h, sa, va) & 0x7FFF; picked = true; }
+    if (ok) {
+        ink = hsv(h, sa, va) & 0x7FFF; picked = true;
+        for (int i = 5; i > 0; i--) recent[i] = recent[i - 1];
+        recent[0] = ink;
+    }
     while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
     zoom = z; ox = x0; oy = y0; view();
     refreshAll();
@@ -694,6 +739,23 @@ static void solid(int x0, int y0, int x1, int y1) {
     brush = tool;
 }
 
+static bool hasSel;
+static int rx0, ry0, rw, rh;
+static void flip(void) {
+    int x0 = hasSel ? rx0 : 0, y0 = hasSel ? ry0 : 0, w = hasSel ? rw : cw, h = hasSel ? rh : ch;
+    step_id++;
+    for (int y = y0; y < y0 + h; y++) for (int k = 0; k < w / 2; k++) {
+        int a = x0 + k, b = x0 + w - 1 - k;
+        if (y < 0 || y >= ch || a < 0 || b >= cw) continue;
+        int i = y * W + a, j = y * W + b;
+        u16 va = layer[cur][i], vb = layer[cur][j];
+        if (va == vb) continue;
+        keep(cur, i); keep(cur, j);
+        layer[cur][i] = vb; layer[cur][j] = va;
+        refresh(i); refresh(j);
+    }
+}
+
 static void barTap(int x, int y) {
     if (!barOn) { barOn = true; return; }
     if (x >= 188) {                     // bottom right corner
@@ -703,12 +765,14 @@ static void barTap(int x, int y) {
         else if (nl < NL) { cur = nl++; visible[cur] = 1; refreshAll(); }
         return;
     }
-    if (x >= 66) return;
-    int b = y / 22 * 3 + x / 22;
+    int b = x < 44 ? y / 22 * 2 + x / 22 : NLEFT2 + (x - 44) / 21;
+    if (x < 44 && b >= NLEFT2) return;
     if (b >= NSIDE) return;
     if (side[b] >= 0) brush = side[b];
     else if (side[b] == -1) wheel();
     else if (side[b] == -5) alock = !alock;
+    else if (side[b] == -6) flip();
+    else if (side[b] == -7) { mirror = !mirror; view(); }
     else barOn = false;
 }
 
@@ -726,8 +790,6 @@ static void moveLayer(int dx, int dy) {   // shift the current layer
 }
 
 // rectangular selection (up to 256x192)
-static bool hasSel;
-static int rx0, ry0, rw, rh;
 static u16 clip[256 * 192];
 static void outline(bool on) {
     for (int k = 0; k < 2 * (rw + rh); k++) {
@@ -763,10 +825,24 @@ static void scaleSel(int num, int den) {   // around the centre
     transform(rx0 + (rw - nw) / 2, ry0 + (rh - nh) / 2, nw, nh);
 }
 
+static void gradient(int x0, int y0, int x1, int y1) {   // ink fading out
+    int dx = x1 - x0, dy = y1 - y0, len = dx * dx + dy * dy;
+    if (!len) return;
+    step_id++;
+    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+        int t = ((x - x0) * dx + (y - y0) * dy) * 16 / len, i = y * W + x;
+        int a = (16 - (t < 0 ? 0 : t > 16 ? 16 : t)) * opacity / 16;
+        if (!a || (alock && !layer[cur][i])) continue;
+        keep(cur, i);
+        layer[cur][i] = mix(seen(i, cur), ink, a) | BIT(15);
+        refresh(i);
+    }
+}
+
 static void editor(int slot) {
     int ax = 0, ay = 0;
     bool drawing = false;
-    int settle = 0, ticks = 0, dragN = 0, orx = 0, ory = 0, moving = 0, gx = 0, gy = 0, gox = 0, goy = 0;   // move and hand tools
+    int zoomHeld = 0, settle = 0, ticks = 0, dragN = 0, orx = 0, ory = 0, moving = 0, gx = 0, gy = 0, gox = 0, goy = 0;   // move and hand tools
     bool barTouch = false;   // toolbar state
     int hold = 0;
     curSlot = slot;
@@ -779,6 +855,7 @@ static void editor(int slot) {
         for (int i = 0; i < N; i++) if (layer[l][i]) { nl = l + 1; break; }
     hBase = hUndo = hTotal = 0;
     hasSel = false;
+    mirror = false;
     zoom = sizeZoom[sizeId];
     ox = (cw - SW * zoom / 256) / 2;
     oy = (ch - SH * zoom / 256) / 2;
@@ -791,7 +868,7 @@ static void editor(int slot) {
         int again = keysDownRepeat() & (KEY_A | KEY_B);
         bool sel = held & KEY_SELECT;
         if ((k & KEY_START) && sel) {
-            message(sdOk && exportBMP(slot) ? "Image exported!" : "Export failed");
+            message(sdOk && exportPNG(slot) ? "Image exported!" : "Export failed");
         } else if (k & KEY_START) {
             if (sdOk && fileIO(slot, true)) return;
             const char *o[] = {"Keep drawing", "Exit without saving"};
@@ -831,19 +908,25 @@ static void editor(int slot) {
         }
         // hold Up/Down to zoom
         bool zooming = !(held & KEY_SELECT) && (held & (KEY_UP | KEY_DOWN));
+        if (!zooming) zoomHeld = 0;
         if (zooming) {
-            zoom = (held & KEY_UP) ? zoom * 31 / 32 : zoom * 33 / 32 + 1;
-            zoom = zoom < 32 ? 32 : zoom > 640 ? 640 : zoom;
-            ox = lx - SW * zoom / 512;
-            oy = ly - SH * zoom / 512;
+            int cx = ox + SW * zoom / 512, cy = oy + SH * zoom / 512;
+            zoomHeld++;
+            int part = zoomHeld > 30 ? 24 : 64;
+            if (held & KEY_UP) zoom -= zoom / part + 1;
+            else zoom += zoom / part + 1;
+            zoom = zoom < 32 ? 32 : zoom > 1024 ? 1024 : zoom;
+            ox = cx - SW * zoom / 512;
+            oy = cy - SH * zoom / 512;
             view();
         }
         if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN | KEY_SELECT))) { view(); hud(); }
 
         if (!(keysHeld() & KEY_TOUCH) || swapped) {
-            if (dragN > 2 && brush == MOVE) {
+            if (dragN > 2 && (brush == MOVE || brush == GRAD)) {
                 erasing = true; preview(gx, gy, gox, goy);
-                moveLayer(gox - gx, goy - gy);
+                if (brush == MOVE) moveLayer(gox - gx, goy - gy);
+                else gradient(gx, gy, gox, goy);
             }
             dragN = 0;
         }
@@ -881,7 +964,8 @@ static void editor(int slot) {
         } else if ((held & KEY_TOUCH) && visible[cur] && (drawing || ++settle > 1)) {
             touchPosition p;
             touchRead(&p);
-            int x = ox + p.px * zoom / 256, y = oy + p.py * zoom / 256;
+            int tx = mirror ? SW - 1 - p.px : p.px;
+            int x = ox + tx * zoom / 256, y = oy + p.py * zoom / 256;
             lx = x; ly = y;
             bool inside = x >= 0 && x < cw && y >= 0 && y < ch;
             if (brush == SELTOOL) {
@@ -904,12 +988,12 @@ static void editor(int slot) {
             } else if (brush == HAND) {               // drag the board
                 if (++dragN == 2) { gx = p.px; gy = p.py; gox = ox; goy = oy; }
                 else if (dragN > 2) {
-                    ox = gox - (p.px - gx) * zoom / 256;
+                    ox = gox - (mirror ? gx - p.px : p.px - gx) * zoom / 256;
                     oy = goy - (p.py - gy) * zoom / 256;
                     view();
                 }
                 drawing = true;
-            } else if (brush == MOVE) {        // drag the layer; the line shows how far
+            } else if (brush == MOVE || brush == GRAD) {        // drag the layer; the line shows how far
                 if (++dragN == 2) { gx = gox = x; gy = goy = y; }
                 else if (dragN > 2 && (x != gox || y != goy)) {
                     erasing = true; preview(gx, gy, gox, goy);
@@ -962,7 +1046,7 @@ static void editor(int slot) {
 }
 
 // start menu, top screen: tiles made from the user's drawing
-#define TITLE_TILE 736
+#define TITLE_TILE (SOLID + 1)
 static const u16 titleGfx[] = {
     0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,
     0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0x1111,0xEEE1,0x1111,0xE731,0x1111,0x7111,
@@ -1404,6 +1488,115 @@ static int buttons(const char *title, const char *const *items, int n) {
     return -1;
 }
 
+// Noto Sans (SIL Open Font License 1.1), rendered at 8x8, characters 32..126
+static const u8 noto[95][8] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+    {0x08,0x08,0x08,0x08,0x00,0x00,0x08,0x00},
+    {0x18,0x18,0x00,0x00,0x00,0x00,0x00,0x00},
+    {0x28,0x28,0x7C,0x14,0x3E,0x14,0x14,0x00},
+    {0x10,0x38,0x14,0x18,0x30,0x30,0x3C,0x10},
+    {0x13,0x15,0x0D,0x7D,0x56,0x54,0x72,0x00},
+    {0x1E,0x12,0x12,0x0C,0x52,0x22,0x5E,0x00},
+    {0x08,0x08,0x00,0x00,0x00,0x00,0x00,0x00},
+    {0x10,0x08,0x08,0x08,0x08,0x08,0x08,0x10},
+    {0x08,0x08,0x10,0x10,0x10,0x10,0x08,0x08},
+    {0x10,0x14,0x38,0x28,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x08,0x3E,0x08,0x08,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x08},
+    {0x00,0x00,0x00,0x00,0x1C,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x08,0x00},
+    {0x10,0x10,0x08,0x08,0x08,0x04,0x04,0x00},
+    {0x18,0x24,0x24,0x24,0x24,0x24,0x18,0x00},
+    {0x10,0x1C,0x10,0x10,0x10,0x10,0x10,0x00},
+    {0x18,0x24,0x20,0x10,0x08,0x04,0x3C,0x00},
+    {0x1C,0x20,0x20,0x18,0x20,0x20,0x1C,0x00},
+    {0x10,0x18,0x14,0x14,0x12,0x3E,0x10,0x00},
+    {0x1C,0x04,0x04,0x1C,0x20,0x20,0x1C,0x00},
+    {0x18,0x0C,0x04,0x3C,0x24,0x24,0x18,0x00},
+    {0x3C,0x20,0x10,0x10,0x08,0x08,0x08,0x00},
+    {0x3C,0x24,0x24,0x18,0x24,0x24,0x1C,0x00},
+    {0x18,0x24,0x24,0x24,0x38,0x30,0x18,0x00},
+    {0x00,0x00,0x08,0x00,0x00,0x00,0x08,0x00},
+    {0x00,0x00,0x10,0x00,0x00,0x00,0x10,0x08},
+    {0x00,0x00,0x30,0x0C,0x08,0x30,0x00,0x00},
+    {0x00,0x00,0x3E,0x00,0x3E,0x00,0x00,0x00},
+    {0x00,0x00,0x0C,0x30,0x10,0x0C,0x00,0x00},
+    {0x3C,0x20,0x20,0x10,0x08,0x00,0x08,0x00},
+    {0x3C,0x62,0x59,0x55,0x55,0x2D,0x03,0x1E},
+    {0x08,0x18,0x14,0x14,0x3C,0x22,0x42,0x00},
+    {0x1E,0x12,0x12,0x0E,0x32,0x22,0x1E,0x00},
+    {0x3C,0x06,0x02,0x02,0x02,0x06,0x3C,0x00},
+    {0x1E,0x32,0x22,0x22,0x22,0x32,0x1E,0x00},
+    {0x3C,0x04,0x04,0x3C,0x04,0x04,0x3C,0x00},
+    {0x3C,0x04,0x04,0x3C,0x04,0x04,0x04,0x00},
+    {0x3C,0x06,0x02,0x32,0x22,0x26,0x3C,0x00},
+    {0x22,0x22,0x22,0x3E,0x22,0x22,0x22,0x00},
+    {0x1C,0x08,0x08,0x08,0x08,0x08,0x1C,0x00},
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x10,0x1C},
+    {0x12,0x12,0x0A,0x0E,0x0A,0x12,0x22,0x00},
+    {0x04,0x04,0x04,0x04,0x04,0x04,0x3C,0x00},
+    {0x63,0x63,0x53,0x55,0x55,0x4D,0x49,0x00},
+    {0x22,0x26,0x26,0x2A,0x3A,0x32,0x22,0x00},
+    {0x3C,0x66,0x42,0x42,0x42,0x66,0x3C,0x00},
+    {0x1C,0x24,0x24,0x24,0x1C,0x04,0x04,0x00},
+    {0x66,0x42,0x42,0x42,0x66,0x3C,0x20,0x60},
+    {0x1C,0x24,0x24,0x1C,0x14,0x24,0x24,0x00},
+    {0x38,0x04,0x04,0x18,0x20,0x20,0x1C,0x00},
+    {0x3E,0x08,0x08,0x08,0x08,0x08,0x08,0x00},
+    {0x22,0x22,0x22,0x22,0x22,0x22,0x1C,0x00},
+    {0x22,0x22,0x24,0x14,0x14,0x18,0x08,0x00},
+    {0x91,0x99,0x9A,0x6A,0x66,0x66,0x44,0x00},
+    {0x22,0x14,0x1C,0x08,0x14,0x14,0x22,0x00},
+    {0x22,0x14,0x14,0x08,0x08,0x08,0x08,0x00},
+    {0x3E,0x10,0x08,0x08,0x04,0x02,0x3E,0x00},
+    {0x08,0x08,0x08,0x08,0x08,0x08,0x08,0x18},
+    {0x04,0x04,0x08,0x08,0x08,0x10,0x10,0x00},
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x10,0x18},
+    {0x00,0x08,0x1C,0x14,0x22,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x3C},
+    {0x08,0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x38,0x20,0x3C,0x24,0x3C,0x00},
+    {0x04,0x04,0x1C,0x24,0x24,0x24,0x1C,0x00},
+    {0x00,0x00,0x38,0x04,0x04,0x04,0x38,0x00},
+    {0x20,0x20,0x38,0x24,0x24,0x24,0x38,0x00},
+    {0x00,0x00,0x18,0x24,0x3C,0x04,0x38,0x00},
+    {0x38,0x08,0x1C,0x08,0x08,0x08,0x08,0x00},
+    {0x00,0x38,0x24,0x24,0x24,0x38,0x20,0x1C},
+    {0x04,0x04,0x3C,0x24,0x24,0x24,0x24,0x00},
+    {0x08,0x00,0x08,0x08,0x08,0x08,0x08,0x00},
+    {0x00,0x10,0x10,0x10,0x10,0x10,0x10,0x18},
+    {0x04,0x04,0x24,0x14,0x0C,0x14,0x24,0x00},
+    {0x08,0x08,0x08,0x08,0x08,0x08,0x08,0x00},
+    {0x00,0x00,0x77,0x49,0x49,0x49,0x49,0x00},
+    {0x00,0x00,0x3C,0x24,0x24,0x24,0x24,0x00},
+    {0x00,0x00,0x1C,0x22,0x22,0x22,0x1C,0x00},
+    {0x00,0x1C,0x24,0x24,0x24,0x1C,0x04,0x04},
+    {0x00,0x38,0x24,0x24,0x24,0x38,0x20,0x20},
+    {0x00,0x00,0x1C,0x04,0x04,0x04,0x04,0x00},
+    {0x00,0x00,0x1C,0x04,0x08,0x10,0x1C,0x00},
+    {0x00,0x08,0x1C,0x08,0x08,0x08,0x18,0x00},
+    {0x00,0x00,0x24,0x24,0x24,0x24,0x3C,0x00},
+    {0x00,0x00,0x24,0x24,0x28,0x18,0x10,0x00},
+    {0x00,0x00,0x49,0x4D,0x36,0x36,0x22,0x00},
+    {0x00,0x00,0x24,0x28,0x10,0x28,0x24,0x00},
+    {0x00,0x24,0x24,0x28,0x18,0x10,0x10,0x0C},
+    {0x00,0x00,0x3C,0x10,0x08,0x04,0x3C,0x00},
+    {0x18,0x08,0x08,0x08,0x04,0x08,0x08,0x18},
+    {0x08,0x08,0x08,0x08,0x08,0x08,0x08,0x08},
+    {0x08,0x08,0x08,0x10,0x08,0x08,0x08,0x0C},
+    {0x00,0x00,0x00,0x00,0x3E,0x00,0x00,0x00}
+};
+static void loadFont(void) {
+    for (int c = 32; c < 127; c++) for (int y = 0; y < 8; y++) {
+        u16 *g = con->fontBgGfx + (c - con->font.asciiOffset) * 16 + y * 2;
+        for (int h = 0; h < 2; h++) {
+            u16 v = 0;
+            for (int x = 0; x < 4; x++) if (noto[c - 32][y] & (1 << (h * 4 + x))) v |= 15 << (x * 4);
+            g[h] = v;
+        }
+    }
+}
+
 int main(void) {
     videoSetMode(MODE_5_2D);
     vramSetBankA(VRAM_A_MAIN_BG_0x06000000);
@@ -1412,6 +1605,7 @@ int main(void) {
     lcdMainOnBottom();
     con = consoleDemoInit();
     loadIcons();
+    loadFont();
     barInit();
     // theme: cream paper, graphite text, chalk orange titles
     BG_PALETTE_SUB[0] = RGB15(9,9,9);
