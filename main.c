@@ -453,20 +453,6 @@ static void helpItem(int col, int row, const char *key, int icon) {
 }
 static void hud(void) {
     consoleClear();
-    if (keysHeld() & KEY_SELECT) {   // help: button + icon
-        helpItem(1, 0, "L/R", brush);      helpItem(1, 3, "A/B", I_SIZE);
-        helpItem(1, 6, "X", I_LAYER);      helpItem(1, 9, "Y", I_WHEEL);
-        helpItem(1, 12, "Left", I_UNDO);   helpItem(1, 15, "Right", I_REDO);
-        helpItem(1, 18, "START", I_SAVE);
-        at(1, 22); iprintf("Up/Down %%");
-        at(17, 0); iprintf("\x1b[33mSELECT +\x1b[39m");
-        helpItem(17, 2, "A/B", I_OPACITY); helpItem(17, 5, "L", I_STAB);
-        helpItem(17, 8, "R", I_SYMV);      helpItem(17, 11, "X", I_HIDDEN);
-        at(17, 16); iprintf("Y      DEL");
-        at(17, 18); iprintf("START  PNG");
-        at(17, 20); iprintf("Pad    MOVE");
-        return;
-    }
     at(1, 0); iprintf("%d  %dx%d  %s", curSlot + 1, cw, ch, zoomName());
     at(1, 9); iprintf("\x1b[33mLayers\x1b[39m");
     at(1, 1); iprintf("\x1b[33m%s\x1b[39m", brushes[brush]);   // tool name
@@ -485,19 +471,19 @@ static void hud(void) {
         at(6, row + 1); iprintf("%d", l + 1);
         if (l == cur) for (int x = 8; x < 30; x++) solidAt(x, row + 1, 3);
     }
-    at(1, 23); iprintf("SELECT ?");
+    at(1, 23); iprintf("X palette   START menu");
 }
 
 
 // small toolbar over the drawing: 16x16 sprites
-#define BAR 30
+#define BAR 32
 #define NSIDE 26
 #define NLEFT2 16   // two columns; then undo, redo and the "show" button
 static const int side[BAR] = {
     PEN, PENCIL, CRAYON, MARKER, INK, CALLI, CHARCOAL, PIXEL,         // left, 2 columns
     SPRAY, SMUDGE, ERASER, BUCKET, LINE, RECT, ELLIPSE, TEXT,
-    PICKER, MOVE, HAND, SELTOOL, GRAD, -5, -6, -7, -1, -2,                  // top row
-    I_UNDO, I_REDO, -4, -3};   // -4: new layer
+    PICKER, MOVE, HAND, SELTOOL, GRAD, -5, -6, -7, -1, -8,                  // top row
+    -9, -10, I_UNDO, I_REDO, -4, -3};   // -4: new layer
 static u16 *barGfx[BAR];
 static bool barOn = true;
 static void barIcon(int slot, int icon) {   // -1 colour, -2 hide, -3 show
@@ -516,6 +502,11 @@ static void barIcon(int slot, int icon) {   // -1 colour, -2 hide, -3 show
                 else if (icon == -5) on = (u > 2 && u < 13 && w > 6 && w < 15) || ((u == 5 || u == 10) && w > 2 && w < 7) || (w == 2 && u > 5 && u < 10);
                 else if (icon == -6) on = (u < 7 && abs(w - 8) <= u) || (u > 8 && abs(w - 8) <= 15 - u);
                 else if (icon == -7) on = ((w == 7 || w == 8) && u > 2 && u < 13) || (u < 5 && abs(w - 8) <= u) || (u > 10 && abs(w - 8) <= 15 - u);
+                else if (icon == -8) on = u > 1 && u < 14 && ((w == 3 || w == 8 || w == 13) || (abs(u - (w == 2 || w == 4 ? 5 : w == 7 || w == 9 ? 10 : w == 12 || w == 14 ? 7 : 99)) < 2));
+                else if (icon == -9 || icon == -10) {
+                    int r = (u - 6) * (u - 6) + (w - 6) * (w - 6);
+                    on = (r >= 20 && r <= 34) || (u > 9 && u < 15 && abs(u - w) < 2) || (w == 6 && u > 3 && u < 9) || (icon == -10 && u == 6 && w > 3 && w < 9);
+                }
                 else if (icon == -4) on = u > 2 && u < 13 && w > 2 && w < 13 && (u == 7 || u == 8 || w == 7 || w == 8);
             }
             v = on ? 1 : 2;
@@ -541,7 +532,7 @@ static void barShow(bool on) {
     SPRITE_PALETTE[3] = ink;
     for (int i = 0; i < BAR; i++) {
         bool show = on && (i == BAR - 1 ? !barOn : barOn);
-        int x = i < NSIDE ? i < NLEFT2 ? (i % 2) * 22 + 1 : 45 + (i - NLEFT2) * 21 : i == BAR - 1 ? 1 : 190 + (i - NSIDE) * 22;
+        int x = i < NSIDE ? i < NLEFT2 ? (i % 2) * 22 + 1 : 45 + (i - NLEFT2) * 21 : i == BAR - 1 ? 1 : 146 + (i - NSIDE) * 22;
         int y = i < NSIDE ? i < NLEFT2 ? (i / 2) * 22 + 1 : 1 : 173;
         oamSet(&oamMain, i, x, y, 0, i < NSIDE && (side[i] == brush || (side[i] == -5 && alock) || (side[i] == -7 && mirror)), SpriteSize_32x32,
                SpriteColorFormat_16Color, barGfx[i], -1, false, !show, false, false, false);
@@ -550,7 +541,7 @@ static void barShow(bool on) {
 }
 static bool onBar(int x, int y) {
     if (!barOn) return x < 22 && y >= 170;
-    return (x < 44 && y < 176) || (y < 22 && x >= 44 && x < 254) || (y >= 170 && x >= 188);
+    return (x < 44 && y < 176) || (y < 22 && x >= 44 && x < 254) || (y >= 170 && x >= 146);
 }
 
 static u16 hsv(int h, int s, int v) {   // h 0..1023, s and v 0..31
@@ -757,12 +748,24 @@ static void flip(void) {
     }
 }
 
+static void radial(void);
+static void panel(void);
+static void zoomBy(int in) {   // around the centre of the screen
+    int cx = ox + SW * zoom / 512, cy = oy + SH * zoom / 512;
+    zoom = in ? zoom * 3 / 4 : zoom * 4 / 3;
+    zoom = zoom < 32 ? 32 : zoom > 1024 ? 1024 : zoom;
+    ox = cx - SW * zoom / 512;
+    oy = cy - SH * zoom / 512;
+    view();
+}
+
 static void barTap(int x, int y) {
     if (!barOn) { barOn = true; return; }
-    if (x >= 188) {                     // bottom right corner
-        int c = (x - 188) / 22;
-        if (c == 0) undo();
-        else if (c == 1) redo();
+    if (y >= 170 && x >= 146) {          // zoom, undo, redo, new layer
+        int c = (x - 146) / 22;
+        if (c < 2) zoomBy(c);
+        else if (c == 2) undo();
+        else if (c == 3) redo();
         else if (nl < NL) { cur = nl++; visible[cur] = 1; refreshAll(); }
         return;
     }
@@ -774,7 +777,7 @@ static void barTap(int x, int y) {
     else if (side[b] == -5) alock = !alock;
     else if (side[b] == -6) flip();
     else if (side[b] == -7) { mirror = !mirror; view(); }
-    else barOn = false;
+    else if (side[b] == -8) panel();
 }
 
 static void moveLayer(int dx, int dy) {   // shift the current layer
@@ -867,61 +870,39 @@ static void editor(int slot) {
         scanKeys();
         int k = keysDown(), held = keysHeld();
         int again = keysDownRepeat() & (KEY_A | KEY_B);
-        bool sel = held & KEY_SELECT;
-        if ((k & KEY_START) && sel) {
-            message(sdOk && exportPNG(slot) ? "Image exported!" : "Export failed");
-        } else if (k & KEY_START) {
-            if (sdOk && fileIO(slot, true)) return;
-            const char *o[] = {"Keep drawing", "Exit without saving"};
-            if (menu("Could not save!", o, 2) == 1) return;
+        int dx = !!(held & KEY_RIGHT) - !!(held & KEY_LEFT), dy = !!(held & KEY_DOWN) - !!(held & KEY_UP);
+        if (dx || dy) {                       // pad moves the view
+            int go = step * zoom / 1024 + 1;
+            ox += go * dx * (mirror ? -1 : 1);
+            oy += go * dy;
+            view();
+        }
+        if (k & KEY_START) {
+            const char *o[] = {"Save", "Save and exit", "Export PNG", "Exit without saving"};
+            int m = menu("MENU", o, 4);
+            if (m == 0 || m == 1) {
+                if (!(sdOk && fileIO(slot, true))) message("Could not save!");
+                else if (m == 1) return;
+            }
+            if (m == 2) message(sdOk && exportPNG(slot) ? "Image exported!" : "Export failed");
+            if (m == 3) return;
             hud();
             continue;
         }
-        if (sel) {   // SELECT + button
-            int go = step * zoom / 1024 + 1;
-            if (held & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN)) {
-                ox += go * (!!(held & KEY_RIGHT) - !!(held & KEY_LEFT));
-                oy += go * (!!(held & KEY_DOWN) - !!(held & KEY_UP));
-                view();
-            }
-            if (k & KEY_L) stab = !stab;
-            if (k & KEY_R) sym = (sym + 1) % 4;
-            if (k & KEY_X) { visible[cur] = !visible[cur]; refreshAll(); }
-            if (k & KEY_Y) {
-                step_id++;
-                for (int i = 0; i < N; i++) if (layer[cur][i]) { keep(cur, i); layer[cur][i] = 0; }
-                refreshAll();
-            }
-            if ((again & KEY_A) && opacity < 16) opacity++;
-            if ((again & KEY_B) && opacity > 1) opacity--;
+        if (k & KEY_SELECT) barOn = !barOn;
+        if (k & KEY_L) undo();
+        if (k & KEY_R) redo();
+        if (hasSel) {
+            if (k & KEY_A) scaleSel(5, 4);
+            if (k & KEY_B) scaleSel(4, 5);
         } else {
-            if (k & KEY_LEFT) undo();
-            if (k & KEY_RIGHT) redo();
-            if (k & KEY_X) cur = (cur + 1) % nl;
-            if (k & KEY_Y) { if (hasSel) transform(rx0, ry0, 0, 0); else wheel(); }
-            if (k & KEY_L) brush = (brush + NB - 1) % NB;
-            if (k & KEY_R) brush = (brush + 1) % NB;
             hold = held & (KEY_A | KEY_B) ? hold + 1 : 0;
             int by = hold > 50 ? 4 : 1;
-            if (hasSel) { if (k & KEY_A) scaleSel(5, 4); if (k & KEY_B) scaleSel(4, 5); again = 0; }
             if (again & KEY_A) size = size + by > 100 ? 100 : size + by;
             if (again & KEY_B) size = size - by < 1 ? 1 : size - by;
         }
-        // hold Up/Down to zoom
-        bool zooming = !(held & KEY_SELECT) && (held & (KEY_UP | KEY_DOWN));
-        if (!zooming) zoomHeld = 0;
-        if (zooming) {
-            int cx = ox + SW * zoom / 512, cy = oy + SH * zoom / 512;
-            zoomHeld++;
-            int part = zoomHeld > 30 ? 24 : 64;
-            if (held & KEY_UP) zoom -= zoom / part + 1;
-            else zoom += zoom / part + 1;
-            zoom = zoom < 32 ? 32 : zoom > 1024 ? 1024 : zoom;
-            ox = cx - SW * zoom / 512;
-            oy = cy - SH * zoom / 512;
-            view();
-        }
-        if (k || again || (zooming && ++ticks % 8 == 0) || (keysUp() & (KEY_UP | KEY_DOWN | KEY_SELECT))) { view(); hud(); }
+        if (k & KEY_X) radial();
+        if (k || again) { view(); hud(); }
 
         if (!(keysHeld() & KEY_TOUCH) || swapped) {
             if (dragN > 2 && (brush == MOVE || brush == GRAD)) {
@@ -969,7 +950,11 @@ static void editor(int slot) {
             int x = ox + tx * zoom / 256, y = oy + p.py * zoom / 256;
             lx = x; ly = y;
             bool inside = x >= 0 && x < cw && y >= 0 && y < ch;
-            if (brush == SELTOOL) {
+            if (held & KEY_Y) {
+                if (inside) { ink = seen(y * W + x, NL - 1) & 0x7FFF; picked = true; }
+                if (!drawing) hud();
+                drawing = true;
+            } else if (brush == SELTOOL) {
                 if (++dragN == 2) {
                     moving = hasSel && x >= rx0 && x < rx0 + rw && y >= ry0 && y < ry0 + rh;
                     gx = x; gy = y; orx = rx0; ory = ry0;
@@ -1596,6 +1581,74 @@ static void loadFont(void) {
             g[h] = v;
         }
     }
+}
+
+static void overlay(void) {   // full screen on the touch screen
+    barShow(false);
+    bgSetScale(bg, 256, 256); bgSetScroll(bg, 0, 0); bgUpdate();
+    box(0, 0, SW, SH, RGB15(9,9,9));
+}
+static void radial(void) {
+    static const int tool[8] = {PEN, PENCIL, INK, CRAYON, ERASER, SPRAY, BUCKET, SMUDGE};
+    static const int px[8] = {0, 57, 80, 57, 0, -57, -80, -57}, py[8] = {-76, -54, 0, 54, 76, 54, 0, -54};
+    overlay();
+    for (int i = 0; i < 8; i++) {
+        box(112 + px[i], 80 + py[i], 32, 32, tool[i] == brush ? RGB15(8,16,26) : RGB15(13,13,13));
+        art(tool[i], 116 + px[i], 84 + py[i]);
+    }
+    for (int i = 0; i < 6; i++) box(128 + px[i + 1 + i / 3] / 2 - 9, 96 + py[i + 1 + i / 3] / 2 - 9, 18, 18, recent[i]);
+    int x, y;
+    if (tap(&x, &y)) {
+        for (int i = 0; i < 8; i++)
+            if (x >= 112 + px[i] && x < 144 + px[i] && y >= 80 + py[i] && y < 112 + py[i]) brush = tool[i];
+        for (int i = 0; i < 6; i++)
+            if (abs(x - (128 + px[i + 1 + i / 3] / 2)) < 10 && abs(y - (96 + py[i + 1 + i / 3] / 2)) < 10) { ink = recent[i]; picked = true; }
+    }
+    while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
+    view(); refreshAll();
+}
+static void removeLayer(void) {
+    if (nl == 1) { memset(layer[0], 0, sizeof(layer[0])); return; }
+    for (int l = cur; l < nl - 1; l++) { memcpy(layer[l], layer[l + 1], sizeof(layer[0])); visible[l] = visible[l + 1]; }
+    memset(layer[--nl], 0, sizeof(layer[0]));
+    visible[nl] = 1;
+    if (cur >= nl) cur = nl - 1;
+}
+static void panel(void) {
+    static const char *name[12] = {"Layer -", "Layer +", "Opac -", "Opac +", "Copy", "Merge",
+                                   "Delete", "Hide", "Symm", "Smooth", "Clear", "Close"};
+    int armed = -1;
+    while (pmMainLoop()) {
+        overlay();
+        for (int i = 0; i < 12; i++) {
+            box(i % 2 * 128 + 2, i / 2 * 32 + 2, 124, 28, i == armed ? RGB15(20,6,6) : (i == 9 && stab) || (i == 8 && sym) ? RGB15(8,16,26) : RGB15(13,13,13));
+            label(i % 2 * 128 + 8, i / 2 * 32 + 8, i == armed ? "Sure?" : name[i]);
+        }
+        hud();
+        int x, y;
+        if (!tap(&x, &y)) break;
+        int b = y / 32 * 2 + x / 128;
+        if (b == 11) break;
+        if ((b == 5 || b == 6) && armed != b) { armed = b; continue; }   // ask twice
+        armed = -1;
+        if (b == 0 && cur > 0) cur--;
+        if (b == 1 && cur < nl - 1) cur++;
+        if (b == 2 && opacity > 1) opacity--;
+        if (b == 3 && opacity < 16) opacity++;
+        if (b == 4 && nl < NL) { memcpy(layer[nl], layer[cur], sizeof(layer[0])); visible[nl] = 1; cur = nl++; }
+        if (b == 5 && cur > 0) {
+            for (int i = 0; i < N; i++) if (layer[cur][i]) layer[cur - 1][i] = layer[cur][i];
+            removeLayer();
+            hBase = hUndo = hTotal = 0;
+        }
+        if (b == 6) { removeLayer(); hBase = hUndo = hTotal = 0; }
+        if (b == 7) visible[cur] = !visible[cur];
+        if (b == 8) sym = (sym + 1) % 4;
+        if (b == 9) stab = !stab;
+        if (b == 10) { step_id++; for (int i = 0; i < N; i++) if (layer[cur][i]) { keep(cur, i); layer[cur][i] = 0; } }
+    }
+    while ((keysHeld() & KEY_TOUCH) && pmMainLoop()) { swiWaitForVBlank(); scanKeys(); }
+    view(); refreshAll();
 }
 
 int main(void) {
