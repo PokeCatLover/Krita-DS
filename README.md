@@ -1,4 +1,4 @@
-# Krita DS 5.2
+# Krita DS 5.2.1
 
 Unofficial fan project: a drawing app for Nintendo DS inspired by Krita.
 Not affiliated with or endorsed by the Krita project; it does not use Krita's source code.
@@ -8,8 +8,8 @@ Layers, brushes, shapes, gradient, selection, alpha lock, undo/redo, PNG export.
 Files are saved to the SD card (enable DLDI in melonDS).
 
 ## Controls
-Pad: move view. L/R: undo/redo. A/B: brush size. X: radial palette. Hold Y + touch: pick colour.
-SELECT: show/hide toolbar. START: menu (save, export PNG, exit). Zoom, layers and options: touch.
+Up/Down: zoom. Left/Right: tool. Y: color wheel. Y + pad: move camera. L/R: undo/redo.
+A/B: brush size. X: radial palette. START: menu. Hold SELECT: help.
 
 ## Credits
 - Icons from Krita, by Timothée Giet, Andrei Rudenko and others. CC BY-SA 4.0

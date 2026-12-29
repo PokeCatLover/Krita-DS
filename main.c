@@ -260,7 +260,15 @@ static void stamp1(int cx, int cy) {   // "size" is the width in pixels
             if (a > 16) a = 16;
         } else if (!square && !smooth && d2 > d * d) continue;
         int i = py * W + px;
+        if (brush != SMUDGE && brush != ERASER && mask[i] == 16) continue;
         u16 *p = &layer[cur][i];
+        if ((brush == PEN || brush == INK) && a == 16 && opacity == 16 && !alock) {
+            keep(cur, i);
+            *p = ink | BIT(15);
+            mask[i] = 16;
+            refresh(i);
+            continue;
+        }
         if (alock && (!*p || brush == ERASER)) continue;
         if (brush == ERASER) {
             if (!*p) continue;
@@ -453,6 +461,11 @@ static void helpItem(int col, int row, const char *key, int icon) {
 }
 static void hud(void) {
     consoleClear();
+    if (keysHeld() & KEY_SELECT) {
+        iprintf("\n\x1b[33m  HELP\x1b[39m\n\n  Up/Down     zoom\n  Left/Right  tool\n  Y           colors\n  Y + pad     move camera\n");
+        iprintf("  L / R       undo / redo\n  A / B       brush size\n  X           radial palette\n  START       menu\n\n  Touch: zoom, layers, options");
+        return;
+    }
     at(1, 0); iprintf("%d  %dx%d  %s", curSlot + 1, cw, ch, zoomName());
     at(1, 9); iprintf("\x1b[33mLayers\x1b[39m");
     at(1, 1); iprintf("\x1b[33m%s\x1b[39m", brushes[brush]);   // tool name
@@ -471,7 +484,7 @@ static void hud(void) {
         at(6, row + 1); iprintf("%d", l + 1);
         if (l == cur) for (int x = 8; x < 30; x++) solidAt(x, row + 1, 3);
     }
-    at(1, 23); iprintf("X palette   START menu");
+    at(1, 23); iprintf("SELECT help   START menu");
 }
 
 
@@ -846,6 +859,7 @@ static void gradient(int x0, int y0, int x1, int y1) {   // ink fading out
 static void editor(int slot) {
     int ax = 0, ay = 0;
     bool drawing = false;
+    bool yUsed = false;
     int zoomHeld = 0, settle = 0, ticks = 0, dragN = 0, orx = 0, ory = 0, moving = 0, gx = 0, gy = 0, gox = 0, goy = 0;   // move and hand tools
     bool barTouch = false;   // toolbar state
     int hold = 0;
@@ -870,27 +884,45 @@ static void editor(int slot) {
         scanKeys();
         int k = keysDown(), held = keysHeld();
         int again = keysDownRepeat() & (KEY_A | KEY_B);
-        int dx = !!(held & KEY_RIGHT) - !!(held & KEY_LEFT), dy = !!(held & KEY_DOWN) - !!(held & KEY_UP);
-        if (dx || dy) {                       // pad moves the view
+        if (k & KEY_Y) yUsed = false;
+        if ((held & KEY_Y) && (held & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) {
+            yUsed = true;                     // Y + pad moves the camera
             int go = step * zoom / 1024 + 1;
-            ox += go * dx * (mirror ? -1 : 1);
-            oy += go * dy;
+            ox += go * (!!(held & KEY_RIGHT) - !!(held & KEY_LEFT)) * (mirror ? -1 : 1);
+            oy += go * (!!(held & KEY_DOWN) - !!(held & KEY_UP));
             view();
+        } else if (held & (KEY_UP | KEY_DOWN)) {   // zoom around the centre
+            int cx = ox + SW * zoom / 512, cy = oy + SH * zoom / 512;
+            int part = ++zoomHeld > 30 ? 24 : 64;
+            if (held & KEY_UP) zoom -= zoom / part + 1;
+            else zoom += zoom / part + 1;
+            zoom = zoom < 32 ? 32 : zoom > 1024 ? 1024 : zoom;
+            ox = cx - SW * zoom / 512;
+            oy = cy - SH * zoom / 512;
+            view();
+            if (zoomHeld % 8 == 0) hud();
         }
+        if (keysUp() & (KEY_UP | KEY_DOWN)) { zoomHeld = 0; hud(); }
+        if (!(held & KEY_Y)) {
+            if (k & KEY_LEFT) { brush = (brush + NB - 1) % NB; hud(); }
+            if (k & KEY_RIGHT) { brush = (brush + 1) % NB; hud(); }
+        }
+        if ((keysUp() & KEY_Y) && !yUsed) { wheel(); hud(); }   // Y alone: colours
+        if ((k | keysUp()) & KEY_SELECT) hud();                  // help while held
         if (k & KEY_START) {
-            const char *o[] = {"Save", "Save and exit", "Export PNG", "Exit without saving"};
-            int m = menu("MENU", o, 4);
+            const char *o[] = {"Save", "Save and exit", "Export PNG", "Show/hide toolbar", "Exit without saving"};
+            int m = menu("MENU", o, 5);
             if (m == 0 || m == 1) {
                 if (!(sdOk && fileIO(slot, true))) message("Could not save!");
                 else if (m == 1) return;
             }
             if (m == 2) message(sdOk && exportPNG(slot) ? "Image exported!" : "Export failed");
-            if (m == 3) return;
+            if (m == 3) barOn = !barOn;
+            if (m == 4) return;
             hud();
             continue;
         }
-        if (k & KEY_SELECT) barOn = !barOn;
-        if (k & KEY_L) undo();
+                if (k & KEY_L) undo();
         if (k & KEY_R) redo();
         if (hasSel) {
             if (k & KEY_A) scaleSel(5, 4);
@@ -943,18 +975,14 @@ static void editor(int slot) {
             view(); hud();
         } else if (barTouch) {
             if (!(keysHeld() & KEY_TOUCH)) barTouch = false;
-        } else if ((held & KEY_TOUCH) && visible[cur] && (drawing || ++settle > 1)) {
+        } else if ((held & KEY_TOUCH) && !(held & KEY_Y) && visible[cur] && (drawing || ++settle > 1)) {
             touchPosition p;
             touchRead(&p);
             int tx = mirror ? SW - 1 - p.px : p.px;
             int x = ox + tx * zoom / 256, y = oy + p.py * zoom / 256;
             lx = x; ly = y;
             bool inside = x >= 0 && x < cw && y >= 0 && y < ch;
-            if (held & KEY_Y) {
-                if (inside) { ink = seen(y * W + x, NL - 1) & 0x7FFF; picked = true; }
-                if (!drawing) hud();
-                drawing = true;
-            } else if (brush == SELTOOL) {
+            if (brush == SELTOOL) {
                 if (++dragN == 2) {
                     moving = hasSel && x >= rx0 && x < rx0 + rw && y >= ry0 && y < ry0 + rh;
                     gx = x; gy = y; orx = rx0; ory = ry0;
